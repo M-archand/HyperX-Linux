@@ -8,7 +8,7 @@ import time
 
 from . import __version__
 from . import controls as C
-from . import keymap
+from . import dpi, keymap
 from .config import Config
 from .drivers import DRIVERS, Support, display_name, passive_note
 from .buttons import ButtonMapper
@@ -76,6 +76,8 @@ def fmt(control: C.Control, value) -> str:
         return "#%02x%02x%02x" % tuple(value)
     if isinstance(control, C.Equalizer):
         return " ".join(f"{g:+.1f}" for g in value)
+    if isinstance(control, C.DpiStages):
+        return dpi.describe(value)
     if isinstance(control, C.Range) and control.unit:
         return f"{value} {control.unit}"
     if isinstance(control, (C.KeyRemap, C.ButtonMap)):
@@ -205,6 +207,8 @@ def parse(control: C.Control, args: list[str]):
         if len(gains) != len(control.bands_hz):
             raise SystemExit(usage)
         return [max(control.min_db, min(control.max_db, g)) for g in gains]
+    if isinstance(control, C.DpiStages):
+        raise SystemExit("edit the DPI stages in the app; here use dpi (the active stage's DPI) and dpi-stage")
     raise SystemExit("this control is read-only")
 
 

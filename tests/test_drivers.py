@@ -141,6 +141,183 @@ class DartMouse(unittest.TestCase):
         self.assertEqual(w[1:7], bytes([0xD3, 0x02, 0x01, 0x02, 64, 0]))
         self.assertFalse(any(p[1] == 0xDE for p in self.node.written))  # never saves to EEPROM
 
+    def test_dpi_button_moves_the_active_stage(self):
+        # FF 03: stage 3 (0-based), on battery, awake, DPI button bit
+        self.d.handle_input(frame(0xFF, 0x03, 0x03, 0x00, 0x01, 0x00, 0x00, 0x20))
+        self.assertEqual(self.d.values["dpi_stage"], 4)
+        self.assertEqual(self.d.values["dpi"], 3000)  # stage 4 = 60 steps of 50, from the last 53 read
+        self.d.apply("dpi", 3200)
+        w = [p for p in self.node.written if p[1] == 0xD3 and p[2] == 0x02][-1]
+        self.assertEqual(w[3], 0x03, "the write goes to the stage the button selected")
+
+
+class FakeDSeriesMouse:
+    """A Haste Wireless as it behaves on hardware (mice.md §2): it keeps its DPI table, answers writes
+    with 02 EC AC (accepted) or 02 EC 00 (refused: DPI or colour of a disabled stage, a disabled stage
+    made active, no stage enabled), and every D3 01 makes the first enabled stage active."""
+
+    def __init__(self, unit=100):
+        self.unit, self.active, self.mask, self.lift = unit, 2, 0x1F, 1
+        self.dpis = [400, 800, 1600, 3200, 6400]
+        self.colors = [(255, 0, 0), (0, 0, 255), (255, 255, 0), (0, 255, 0), (255, 255, 255)]
+        self.writes: list[bytes] = []
+        self.refuse: set[int] = set()  # D3 sub-commands to answer with an error
+
+    def __call__(self, pkt):
+        if pkt[0] == 0x00:
+            pkt = pkt[1:]
+        op, sub, i = pkt[0], pkt[1], pkt[2]
+
+        def error(code=0x00):
+            return frame(op, sub, i, 0x02, 0xEC, code)
+        if op == 0x46:
+            return frame(0x46, 0, 0, 0x01, 0x01)
+        if op == 0x53:
+            r = bytearray(frame(0x53, 0, 0, 0x22, self.active, self.mask, 2, 0, 160, 0, 4, 0))
+            for n in range(5):
+                steps = self.dpis[n] // self.unit
+                r[12 + 2 * n], r[13 + 2 * n] = steps & 0xFF, steps >> 8
+                r[22 + 3 * n:25 + 3 * n] = bytes(self.colors[n])
+            r[37] = self.lift
+            return bytes(r)
+        if op >= 0xD0:
+            self.writes.append(bytes(pkt[:8]))
+        if op == 0xD3:
+            if sub in self.refuse:
+                return error()
+            if sub == 0x00:
+                if not self.mask >> pkt[4] & 1:
+                    return error()
+                self.active = pkt[4]
+            elif sub == 0x01:
+                if not pkt[4] & 0x1F:
+                    return error()
+                self.mask = pkt[4]
+                self.active = next(n for n in range(5) if self.mask >> n & 1)
+            elif sub in (0x02, 0x03):
+                if not self.mask >> i & 1:
+                    return error()
+                if sub == 0x02:
+                    self.dpis[i] = (pkt[4] | pkt[5] << 8) * self.unit
+                else:
+                    self.colors[i] = tuple(pkt[4:7])
+            return error(0xAC)  # accepted
+        return frame(*pkt[:12])  # echo
+
+
+class HasteWirelessStages(unittest.TestCase):
+    def setUp(self):
+        from hyperx_linux.drivers.mouse_dseries import HasteWireless
+        self.mouse = FakeDSeriesMouse()
+        self.node = FakeNode(self.mouse)
+        self.d = HasteWireless(self.node, Recorder())
+        self.d.refresh()
+        self.mouse.writes.clear()
+
+    def table(self):
+        return self.d.values["dpi_stages"]
+
+    def edit(self, **stages):
+        """The current table with some stages changed: s0={"dpi": 500}, …; active=n."""
+        t = {"active": stages.pop("active", self.table()["active"]),
+             "stages": [dict(s) for s in self.table()["stages"]]}
+        for key, changes in stages.items():
+            t["stages"][int(key[1:])].update(changes)
+        return t
+
+    def d3(self):
+        return [w[:6].hex(" ") for w in self.mouse.writes]
+
+    def test_reads_the_whole_table(self):
+        self.assertEqual(self.table(), {"active": 2, "stages": [
+            {"enabled": True, "dpi": 400, "color": (255, 0, 0)},
+            {"enabled": True, "dpi": 800, "color": (0, 0, 255)},
+            {"enabled": True, "dpi": 1600, "color": (255, 255, 0)},
+            {"enabled": True, "dpi": 3200, "color": (0, 255, 0)},
+            {"enabled": True, "dpi": 6400, "color": (255, 255, 255)}]})
+        self.assertEqual((self.d.values["dpi"], self.d.values["dpi_stage"], self.d.values["lift_off"]), (1600, 3, 1))
+
+    def test_step_is_100_from_100(self):
+        for cid in ("dpi", "dpi_stages"):
+            c = self.d.control(cid)
+            self.assertEqual((c.min, c.step), (100, 100))  # 53 [6..7] = 1 on hardware
+        self.assertEqual(self.d.control("dpi_stages").stops[:2], (100, 400))
+        dart = Dart.controls[[c.id for c in Dart.controls].index("dpi_stages")]
+        self.assertEqual((dart.min, dart.step, dart.stops[:2]), (200, 50, (200, 400)))
+
+    def test_ec_ac_is_an_acknowledgement(self):
+        self.assertIsNotNone(self.d._cmd(0xD3, 0x02, 0x00, 0x02, 0x05, 0x00))  # 02 EC AC
+        self.assertEqual(self.mouse.dpis[0], 500)
+        self.mouse.mask = 0x1E
+        self.assertIsNone(self.d._cmd(0xD3, 0x02, 0x00, 0x02, 0x05, 0x00))  # 02 EC 00: disabled stage
+        self.d.apply("polling", 500)
+        self.assertEqual(self.d.values["polling"], 500, "accepted, so shown at once")
+
+    def test_only_what_changed_is_written(self):
+        self.d.apply("dpi_stages", self.edit(s1={"dpi": 1000}))
+        self.assertEqual(self.d3(), ["d3 02 01 02 0a 00"])  # 1000 / 100, not / 50
+        self.d.apply("dpi_stages", self.edit(s4={"color": (0, 145, 255)}))
+        self.assertEqual(self.d3()[1:], ["d3 03 04 03 00 91"])
+        self.assertEqual(self.mouse.colors[4], (0, 145, 255))
+        self.assertEqual(self.table()["stages"][1]["dpi"], 1000, "read back")
+        self.d.apply("dpi_stages", self.table())
+        self.assertEqual(len(self.d3()), 2, "nothing changed, nothing sent")
+
+    def test_enable_then_write_then_activate(self):
+        self.mouse.mask = 0x0F
+        self.d.refresh()
+        self.mouse.writes.clear()
+        self.d.apply("dpi_stages", self.edit(active=4, s4={"enabled": True, "dpi": 12000}))
+        self.assertEqual(self.d3(), ["d3 01 00 01 1f 00", "d3 02 04 02 78 00", "d3 00 00 01 04 00"])
+        self.assertEqual((self.mouse.active, self.mouse.dpis[4]), (4, 12000))
+
+    def test_disabling_the_active_stage_moves_it_first(self):
+        self.d.apply("dpi_stages", self.edit(s2={"enabled": False}))
+        self.assertEqual(self.d3(), ["d3 00 00 01 00 00", "d3 01 00 01 1b 00", "d3 00 00 01 00 00"])
+        self.assertEqual((self.table()["active"], self.d.values["dpi_stage"]), (0, 1))
+
+    def test_the_active_stage_survives_d3_01(self):
+        # D3 01 makes the first enabled stage active: the driver selects the wanted one again
+        self.d.apply("dpi_stages", self.edit(s4={"enabled": False}))
+        self.assertEqual(self.d3(), ["d3 01 00 01 0f 00", "d3 00 00 01 02 00"])
+        self.assertEqual(self.mouse.active, 2)
+
+    def test_enable_one_disable_another(self):
+        self.mouse.mask = 0x0F
+        self.d.refresh()
+        self.mouse.writes.clear()
+        self.d.apply("dpi_stages", self.edit(s0={"enabled": False}, s4={"enabled": True}))
+        self.assertEqual(self.d3(), ["d3 01 00 01 1f 00", "d3 00 00 01 02 00", "d3 01 00 01 1e 00",
+                                     "d3 00 00 01 02 00"])
+        self.assertEqual((self.mouse.mask, self.mouse.active), (0x1E, 2))
+
+    def test_the_last_stage_stays_enabled(self):
+        with self.assertRaises(ValueError):
+            self.d.apply("dpi_stages", self.edit(**{f"s{i}": {"enabled": False} for i in range(5)}))
+        self.assertEqual(self.d3(), [])
+
+    def test_refused_write_stops_and_reads_back(self):
+        self.mouse.refuse = {0x03}
+        with self.assertRaises(ValueError):
+            self.d.apply("dpi_stages", self.edit(active=0, s0={"color": (1, 2, 3)}))
+        self.assertEqual(self.d3(), ["d3 03 00 03 01 02"], "D3 00 not sent after the refusal")
+        self.assertEqual(self.table()["stages"][0]["color"], (255, 0, 0), "shows what the mouse has")
+
+    def test_dpi_button_moves_the_active_stage_in_the_table(self):
+        self.d.handle_input(frame(0xFF, 0x03, 0x04, 0x00, 0x01, 0x00, 0x00, 0x20))
+        self.assertEqual((self.table()["active"], self.d.values["dpi"]), (4, 6400))
+        self.d.apply("dpi_stages", self.edit(s4={"dpi": 7000}))
+        self.assertEqual(self.d3(), ["d3 02 04 02 46 00"], "no D3 00: the mouse is already on stage 5")
+
+    def test_only_d3_dpi_commands(self):
+        self.d.apply("dpi_stages", self.edit(active=1, s0={"enabled": False}, s3={"dpi": 900, "color": (1, 1, 1)}))
+        self.d.apply("dpi", 2000)
+        self.d.apply("dpi_stage", 2)
+        self.assertTrue(self.mouse.writes)
+        for w in self.mouse.writes:
+            self.assertEqual(w[0], 0xD3, w.hex(" "))
+            self.assertIn(w[1], (0x00, 0x01, 0x02, 0x03), w.hex(" "))
+
 
 class Stinger2(unittest.TestCase):
     def setUp(self):

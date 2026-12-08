@@ -223,6 +223,7 @@ Notes:
 request:  [opcode][b1][b2][b3][data ...]      64 bytes, no report ID; hidraw write() = 00 + these 64 bytes
 reply:    echo of the request with the read fields filled in (compare [0..2] with the request)
 error:    <first 3 request bytes> 02 EC <code>    0 unsupported, 1 sub/range, 2 index, 3 count, 4 value out of range, 5 link down
+          Haste Wireless: every write gets this frame; code AC = accepted, 00 = refused
 event:    FF 03 ...                                unprompted
 ```
 
@@ -250,10 +251,10 @@ event:    FF 03 ...                                unprompted
 | Polling | `D0 00 00 01 p` | echo | p: 0 = 125, 1 = 250, 2 = 500, 3 = 1000 Hz; p >= 4 is error 4. Persist with `DE 00`. | Hardware |
 | Low-battery threshold | `D1 00 00 01 v` | echo | v 5-25. Persist with `DE 01`. **Not sent.** | Hardware (Dart) |
 | LED | `D2 zz ee 08 R1 G1 B1 R2 G2 B2 BR SP` | echo | `zz`: 00 logo, 10 scroll wheel, 20 both (Dart); Haste Wireless has one zone, `zz` = 00. `ee`: high nibble effect (0 static, 1 spectrum, 2 breathing, 3 reactive), low nibble sub-mode. `BR` 0..`0x64`. `SP` 0..255, 0 fastest. Static colour: `ee`=00, `SP`=00. **Haste Wireless: the mouse returns to its saved config about 2 s later**, so the colour must be streamed. | Hardware |
-| Select DPI stage | `D3 00 00 01 s` | echo | s 0-4, must be enabled in the mask (else error 4). Applies immediately. | Hardware |
-| Enabled stages | `D3 01 00 01 m` | echo | Bit n = stage n (`1F` all). Send before per-stage commands. | Hardware |
-| Stage DPI | `D3 02 s 02 lo hi` | echo | u16 in units of 50 (Dart) or 100 (Haste Wireless, `D3 02 s 02 v 00`). Stage must be enabled (else error 2). Applies to the sensor if it is the active stage. | Hardware |
-| Stage colour | `D3 03 s 03 R G B` | echo | Flash colour shown on stage change. | Hardware |
+| Select DPI stage | `D3 00 00 01 s` | echo | s 0-4, must be enabled in the mask (else error 4; Haste Wireless: `02 EC 00`). Applies immediately. | Hardware |
+| Enabled stages | `D3 01 00 01 m` | echo | Bit n = stage n (`1F` all). Send before per-stage commands. **Haste Wireless: every `D3 01` (even with the same mask) makes the first enabled stage active**, so select the stage again after it; disabling the active stage is accepted. | Hardware (Haste Wireless 2026-12) |
+| Stage DPI | `D3 02 s 02 lo hi` | echo | u16 in units of 50 (Dart) or 100 (Haste Wireless, `D3 02 s 02 v 00`, v 1-160: its `53 [6..7]` minimum is 1 = 100 DPI). Stage must be enabled (else error 2; Haste Wireless: `02 EC 00`). Applies to the sensor if it is the active stage. | Hardware |
+| Stage colour | `D3 03 s 03 R G B` | echo | Flash colour shown on stage change. Read back in `53 [22..36]` on the Haste Wireless. | Hardware (both) |
 | Sniper DPI | `D3 04 00 02 lo hi` | echo | Out-of-range values are silently ignored. | Hardware (Dart) |
 | Lift-off | Haste Wireless: `D3 05 00 01 v v` | echo | v 1 = 1 mm, 2 = 2 mm (repeated in `[5]`). The Dart has **no** lift-off (`D3 05` -> error 1). | Hardware (Haste Wireless) |
 | Buttons | `D4 b t 02 c x` | echo | Dart `b`: 0 left, 1 right, 2 middle, 3 forward, 4 back, 5 DPI; Haste Wireless: 3 back, 4 forward (reversed). `t`: 0 off, 1 mouse (c 1-5), 2 keyboard, 3 media (0-6), 4 macro, 7 special (c 8 = DPI cycle). **Not sent.** | Hardware |
@@ -284,9 +285,10 @@ every button edge and on wake; there is no periodic heartbeat.
 ### What the driver implements
 
 - **Dart / Dart cable / Haste Wireless / Haste Wireless cable** (`DSeriesMouse`): battery, DPI (200-16000),
-  DPI stage 1-5, polling, colour, brightness; lift-off on the Haste Wireless. Not implemented on the mouse:
-  sniper DPI, per-stage colours, enabling stages, button remapping (`D4`), macros (`D5`/`D6`), LED effects,
-  the low-battery threshold, hardware info, hidden debounce.
+  DPI stage 1-5, the DPI stage table (`dpi-stages`: active stage, enabled stages, DPI and colour of each
+  stage; the app's Sensor page, laid out like NGENUITY's), polling, colour, brightness; lift-off on the
+  Haste Wireless. Not implemented on the mouse: sniper DPI, button remapping (`D4`), macros (`D5`/`D6`), LED
+  effects, the low-battery threshold, hardware info, hidden debounce.
 - **Buttons and macros on the computer** (`host_buttons`, `hyperx_linux/buttons.py`): while a button is
   remapped the app grabs the mouse's evdev node (the one with `BTN_LEFT` and `REL_X` on the same USB device;
   the receiver's keyboard and consumer nodes are skipped), runs the action of right, middle, back or forward,
@@ -294,11 +296,22 @@ every button edge and on wake; there is no periodic heartbeat.
   on unchanged through uinput. Left click is never remappable; the DPI button is handled by the firmware and
   is not an input event, so it is not offered. Actions: keys, media keys, mouse buttons, macros (once, repeat
   until pressed again, repeat while held), `run:` commands, disabled. No command is sent to the mouse.
-- Reads: `46` (link, receiver models), `51 00 00`, `53 00 00`, `50 03` (polling only), `52 00 00`
-  (brightness `[7]`, colour `[8..10]` when the effect nibble is 0). Battery polled every 30 s; the `FF 03`
-  event updates stage, power state and link.
-- DPI write changes **only the active stage** (`D3 02 <active> 02 ...`); the clamp is 200-16000 for both
-  Dart (50 DPI step) and Haste Wireless (100 DPI step). The driver parses the Dart voltage from `[7..8]`
+- Reads: `46` (link, receiver models), `51 00 00`, `53 00 00` (the whole stage table, min/max, lift-off),
+  `50 03` (polling only), `52 00 00` (brightness `[7]`, colour `[8..10]` when the effect nibble is 0).
+  Battery polled every 30 s; the `FF 03` event updates the active stage (and the DPI shown, from the last
+  `53` read), power state and link, so the next DPI write goes to the stage the DPI button selected.
+- `dpi` changes **only the active stage** (`D3 02 <active> 02 ...`), clamped to the min/max in `53 [6..9]`:
+  Dart 200-16000 in 50 DPI steps, Haste Wireless 100-16000 in 100 DPI steps.
+- `dpi-stages` writes only what changed, in an order the firmware accepts: `D3 01` with the stages being
+  enabled added, `D3 02`/`D3 03` for each enabled stage whose DPI/colour changed, `D3 00` if the active stage
+  changed or a `D3 01` was sent, `D3 01` with the final mask and `D3 00` again if stages are being disabled;
+  then `53 00 00` again. So a stage is enabled before it gets a DPI, colour or the active marker, the
+  active stage moves before its stage is disabled, and the Haste Wireless's reset of the active stage on
+  `D3 01` is undone. At least one stage stays enabled. A refused write stops the sequence. Checked on a Haste
+  Wireless (RAM only, table written back afterwards). The CLI shows the table; it is edited in the app
+  (`dpi` and `dpi-stage` stay for scripts).
+- Replies: an echo, or on the Haste Wireless `02 EC AC`, counts as accepted; any other `02 EC <code>` as
+  refused. The driver parses the Dart voltage from `[7..8]`
   (accepted only if 2500-5000 mV). Power states 1 and 2 count as charging and 3 as full on the Dart; on the
   Haste Wireless 1 is charging and 2 is full.
 - LED: `D2 <zone> 00 08 R G B R G B BR 00`, zone `20` (both) on the Dart, `00` on the Haste Wireless.
@@ -331,6 +344,8 @@ Dart: **Hardware**, high (USB captures of NGENUITY on the mouse, OpenRGB driver 
 byte-level static analysis of the dumped 1.1.0.8 firmware). The millivolt field and power states 2/3 come
 from firmware code only; the voltage matches a capture. Haste Wireless: requests confirmed in hardware by
 captures; replies were documented from the author's mouse but have no capture in the repo (medium-high).
+The `53 00 00` layout, the `02 EC AC` / `02 EC 00` write answers, `D3 00`-`D3 03` and the active-stage
+reset on `D3 01` were checked on a Haste Wireless receiver in 2026-12 (RAM only).
 FPS Pro CD: **Official**, captures attached to an OpenRGB issue; the Dart's firmware knowledge is used only
 for the polling code table.
 

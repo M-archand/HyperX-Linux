@@ -2,16 +2,19 @@
 
 64-byte output reports without a report id ([0] = opcode). Accepted commands come back as an echo
 of the request with the read fields filled in; errors as <first 3 bytes> 02 EC <code>
-(code 5 through the receiver = mouse asleep or out of range). Writes D0-DF only change RAM;
+(code 5 through the receiver = mouse asleep or out of range). The Haste Wireless answers every write
+with that frame: code AC = accepted, 00 = refused. Writes D0-DF only change RAM;
 DE (save to EEPROM) is never sent. Full notes: docs/devices/mice.md
 """
 from __future__ import annotations
 
-from ..controls import Battery, BatteryValue, Choice, Color, Group, Range
+from .. import dpi
+from ..controls import Battery, BatteryValue, Choice, Color, DpiStages, Group, Range
 from .base import Driver, Kind, Support
 
 POLLING = {0: 125, 1: 250, 2: 500, 3: 1000}
 ERR_LINK_DOWN = 0x05
+ACK = 0xAC  # Haste Wireless: "<op> <sub> <index> 02 EC AC" = the write was accepted
 EVENT = 0xFF
 
 
@@ -36,6 +39,9 @@ class DSeriesMouse(Driver):
         self._brightness = 100
         self._mask = 0x1F
         self._active = 0
+        self._dpis: list[int] = []  # DPI of each stage, from the last 53 read
+        c = self.control("dpi_stages")
+        self._range = (c.min, c.max)  # narrowed to the range the mouse reports in 53
 
     @property
     def keepalive_seconds(self):
@@ -49,7 +55,7 @@ class DSeriesMouse(Driver):
                                   lambda r: len(r) >= 6 and r[:3] == pkt[:3], timeout=1.0)
         if reply is None:
             return None
-        if reply[3] == 0x02 and reply[4] == 0xEC:
+        if reply[3] == 0x02 and reply[4] == 0xEC and reply[5] != ACK:
             if reply[5] == ERR_LINK_DOWN and self.wireless:
                 self.set_online(False)
             return None
@@ -101,13 +107,21 @@ class DSeriesMouse(Driver):
                                                full=power in self.full_codes, voltage_mv=voltage))
 
     def _read_dpi(self) -> None:
+        """53 00 00: the whole stage table (NGENUITY's Sensor page), lift-off on the Haste Wireless."""
         r = self._cmd(0x53, 0x00, 0x00)
-        if not r:
+        if not r or r[4] >= 5:
             return
+        unit = self.dpi_unit
         self._active, self._mask = r[4], r[5]
-        code = r[12 + 2 * self._active] | r[13 + 2 * self._active] << 8
+        lo, hi = (r[6] | r[7] << 8) * unit, (r[8] | r[9] << 8) * unit
+        c = self.control("dpi_stages")
+        self._range = (max(c.min, lo), min(c.max, hi)) if 0 < lo < hi else (c.min, c.max)
+        self._dpis = [(r[12 + 2 * i] | r[13 + 2 * i] << 8) * unit for i in range(5)]
+        stages = [{"enabled": bool(self._mask >> i & 1), "dpi": self._dpis[i],
+                   "color": (r[22 + 3 * i], r[23 + 3 * i], r[24 + 3 * i])} for i in range(5)]
+        self.set_value("dpi_stages", {"active": self._active, "stages": stages})
         self.set_value("dpi_stage", self._active + 1)
-        self.set_value("dpi", code * self.dpi_unit)
+        self.set_value("dpi", self._dpis[self._active])
         if self.has_lift_off and r[37] in (1, 2):
             self.set_value("lift_off", r[37])
 
@@ -124,9 +138,12 @@ class DSeriesMouse(Driver):
             self._cmd(0xD3, 0x00, 0x00, 0x01, stage)
             self._read_dpi()
         elif control_id == "dpi":
-            steps = max(200, min(16000, int(value))) // self.dpi_unit
+            lo, hi = self._range
+            steps = max(lo, min(hi, int(value))) // self.dpi_unit
             self._cmd(0xD3, 0x02, self._active, 0x02, steps & 0xFF, steps >> 8)
             self._read_dpi()
+        elif control_id == "dpi_stages":
+            self._write_stages(value)
         elif control_id == "lift_off" and self.has_lift_off:
             v = 2 if int(value) == 2 else 1
             self._cmd(0xD3, 0x05, 0x00, 0x01, v, v)
@@ -141,6 +158,42 @@ class DSeriesMouse(Driver):
             self.set_value("brightness", self._brightness)
         else:
             raise KeyError(control_id)
+
+    def _write_stages(self, value) -> None:
+        """Write what changed in the stage table, in an order the firmware accepts, then read it back.
+        A stage takes DPI and colour only while enabled, and only an enabled stage can be the active one;
+        D3 01 makes the first enabled stage active (Haste Wireless, on hardware). So: enable, DPI and
+        colour, move the active stage, disable, then set the active stage again after that D3 01."""
+        old = self.values.get("dpi_stages")
+        if old is None:
+            self._read_dpi()
+            old = self.values.get("dpi_stages")
+            if old is None:
+                raise ValueError("the DPI stages have not been read from the mouse yet")
+        new = dpi.checked(self.control("dpi_stages"), value, *self._range)
+        before, after = dpi.mask(old), dpi.mask(new)
+        both = before | after
+        unit = self.dpi_unit
+        cmds = []
+        if both != before:
+            cmds.append((0xD3, 0x01, 0x00, 0x01, both))
+        for i, (o, n) in enumerate(zip(old["stages"], new["stages"], strict=True)):
+            if not both >> i & 1:
+                continue  # disabled before and after: the mouse refuses writes to it
+            steps = n["dpi"] // unit
+            if steps != o["dpi"] // unit:
+                cmds.append((0xD3, 0x02, i, 0x02, steps & 0xFF, steps >> 8))
+            if tuple(n["color"]) != tuple(o["color"]):
+                cmds.append((0xD3, 0x03, i, 0x03, *n["color"]))
+        select = (0xD3, 0x00, 0x00, 0x01, new["active"])
+        if new["active"] != old["active"] or both != before:
+            cmds.append(select)  # also before disabling: the active stage never goes away under the mouse
+        if after != both:
+            cmds += [(0xD3, 0x01, 0x00, 0x01, after), select]
+        refused = next((cmd for cmd in cmds if self._cmd(*cmd) is None), None)  # stops at the first refusal
+        self._read_dpi()
+        if refused is not None and self.online is not False:
+            raise ValueError("the mouse refused the DPI stage change (%02X %02X)" % refused[:2])
 
     led_zone = 0x20  # 00 logo, 10 scroll wheel, 20 both
 
@@ -160,17 +213,32 @@ class DSeriesMouse(Driver):
             if self.wireless:
                 self.set_online(report[4] != 0)
             if report[4]:
-                self.set_value("dpi_stage", report[2] + 1)
+                # the DPI button is handled by the firmware: follow it, so the next DPI write goes to
+                # the stage that is live. Runs on the reader thread, so no request here: use the last read.
+                if report[2] < 5:
+                    self._active = report[2]
+                    self.set_value("dpi_stage", report[2] + 1)
+                    if self._dpis:
+                        self.set_value("dpi", self._dpis[report[2]])
+                    table = self.values.get("dpi_stages")
+                    if isinstance(table, dict):
+                        self.set_value("dpi_stages", {**table, "active": report[2]})
                 old = self.values.get("battery")
                 if isinstance(old, BatteryValue):
                     self._battery_from(old.level, report[3])
 
 
-def dseries_controls(lift_off: bool, battery: bool):
+def dseries_controls(lift_off: bool, battery: bool, step: int, low: int):
+    """step: DPI per unit of D3 02 / 53 (50 on the Dart, 100 on the Haste Wireless); low: the lowest DPI.
+    The slider has NGENUITY's stops up to the sensor's 16000, starting at the lowest DPI (as NGENUITY's
+    Haste 3 configuration: 100, 400, 800, …)."""
+    stops = (low, *(s for s in dpi.STOPS[1:] if s <= 16000))  # the first stop is the lowest DPI
     ctrls = [Battery("battery", "Battery", Group.BATTERY)] if battery else []
     ctrls += [
-        Range("dpi", "DPI", Group.PERFORMANCE, "Current DPI stage", min=200, max=16000, step=50),
+        Range("dpi", "DPI", Group.PERFORMANCE, "Current DPI stage", min=low, max=16000, step=step),
         Choice("dpi_stage", "DPI stage", Group.PERFORMANCE, options=tuple((i, str(i)) for i in range(1, 6))),
+        DpiStages("dpi_stages", "DPI stages", Group.PERFORMANCE, min=low, max=16000, step=step,
+                  stops=stops, palette=dpi.PALETTE),
         Choice("polling", "Polling rate", Group.PERFORMANCE,
                options=tuple((hz, f"{hz} Hz") for hz in POLLING.values())),
     ]
@@ -196,7 +264,7 @@ class Dart(DSeriesMouse):
     battery_mv = True
     charging_codes = (1, 2)  # 2: powered through another path (ChargePlay/Qi)
     full_codes = (3,)
-    controls = dseries_controls(lift_off=False, battery=True)
+    controls = dseries_controls(lift_off=False, battery=True, step=50, low=200)
     sources = DART_SOURCES
 
 
@@ -218,7 +286,7 @@ class HasteWireless(DSeriesMouse):
     live_color_reverts = True
     has_lift_off = True
     led_zone = 0x00
-    controls = dseries_controls(lift_off=True, battery=True)
+    controls = dseries_controls(lift_off=True, battery=True, step=100, low=100)  # 53 [6..7] = 1
     sources = ("https://github.com/evan-razzaque/open-pulsefire-haste",)
 
 

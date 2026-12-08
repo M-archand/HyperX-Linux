@@ -2,7 +2,8 @@
 
 A driver lists its controls; values travel as plain Python objects:
     Toggle -> bool, Range -> int/float, Choice -> option value, Color -> (r, g, b),
-    Equalizer -> list[float] (dB per band), Battery -> BatteryValue, Info -> str
+    Equalizer -> list[float] (dB per band), DpiStages -> dict (see the class), Battery -> BatteryValue,
+    Info -> str
 """
 from __future__ import annotations
 
@@ -81,6 +82,20 @@ class Equalizer(Control):
     max_db: float = 12.0
     step_db: float = 0.5
     presets: tuple[tuple[str, tuple[float, ...]], ...] = field(default_factory=tuple)
+
+
+@dataclass(frozen=True)
+class DpiStages(Control):
+    """A mouse's DPI stages, NGENUITY's Sensor page. Value: {"active": index of the stage in use,
+    "stages": [{"enabled": bool, "dpi": int, "color": (r, g, b)}, …]}; the mouse's DPI button cycles
+    through the enabled stages. `stops`: the marks of the slider (see hyperx_linux/dpi.py), `palette`:
+    "#rrggbb" colours offered for a stage, `defaults`: the DPI "reset to default" gives each stage."""
+    min: int = 200
+    max: int = 16000
+    step: int = 100
+    stops: tuple[int, ...] = ()
+    palette: tuple[str, ...] = ()
+    defaults: tuple[int, ...] = (400, 800, 1600, 3200, 6400)
 
 
 @dataclass(frozen=True)

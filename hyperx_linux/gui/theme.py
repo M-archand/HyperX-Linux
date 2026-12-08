@@ -143,6 +143,20 @@ button.hx-keycap.hx-current {{ border-color: @accent_bg_color; box-shadow: 0 0 0
 .hx-swatch {{ min-width: 24px; min-height: 24px; padding: 0; border-radius: 12px;
              border: 2px solid transparent; background: transparent; }}
 .hx-swatch:checked {{ border-color: #ffffff; }}
+/* Sensor page: DPI stage cards (selected = accent border, disabled = faded) and the stops slider */
+.hx-stage {{ background-color: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.12);
+            border-radius: 4px; padding: 8px 10px; }}
+.hx-stage:hover {{ background-color: rgba(255, 255, 255, 0.07); }}
+.hx-stage.hx-stage-selected {{ border-color: @accent_bg_color; box-shadow: 0 0 0 1px @accent_bg_color; }}
+.hx-stage.hx-stage-off {{ opacity: 0.45; }}
+.hx-stage-number {{ font-weight: 700; font-size: 15px; }}
+.hx-stage-dpi {{ font-weight: 700; font-size: 17px; font-feature-settings: "tnum"; }}
+.hx-stage-menu {{ min-width: 24px; min-height: 24px; padding: 0; opacity: 0.7; }}
+scale.hx-dpi-scale mark label {{ font-size: 10px; color: #999999; font-feature-settings: "tnum"; }}
+.hx-help {{ min-width: 14px; min-height: 14px; border-radius: 8px; border: 1px solid #999999; color: #999999;
+           font-size: 10px; font-weight: 700; padding: 0 1px; }}
+.hx-dpi-dot {{ min-width: 20px; min-height: 20px; border-radius: 10px;
+              box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.4); }}
 .eq-band label {{ font-size: 11px; font-feature-settings: "tnum"; }}
 levelbar.battery trough {{ min-height: 6px; }}
 levelbar.battery.low block.filled {{ background-color: @error_bg_color; }}

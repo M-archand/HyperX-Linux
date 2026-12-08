@@ -337,6 +337,10 @@ class SwatchPicker(Gtk.Box):
         hex_ = hex_.lower()
         if hex_ in self._buttons:
             self._buttons[hex_].set_active(True)
+        else:  # not one of the swatches: none is ticked
+            for b in self._buttons.values():
+                if b.get_active():
+                    b.set_active(False)
         self._hex = hex_
         self.label.set_label(hex_.upper())
 

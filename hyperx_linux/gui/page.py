@@ -17,7 +17,7 @@ from .. import controls as C  # noqa: E402
 from ..drivers import Kind, Support  # noqa: E402
 from ..i18n import _, number  # noqa: E402
 from ..manager import Session  # noqa: E402
-from . import art, compat, keyboard  # noqa: E402
+from . import art, compat, keyboard, sensor  # noqa: E402
 from . import widgets as W  # noqa: E402
 from .panel import FeaturePanel  # noqa: E402
 from .trayicon import battery_icon_name  # noqa: E402
@@ -185,6 +185,8 @@ class DevicePage(Gtk.Box):
                 content, extra = keyboard.lights_panel(ctx, ctrls, self.keyboard)
             elif fid == "keys" and remap and self.keyboard:
                 content = keyboard.keys_panel(ctx, ctrls, self.keyboard)
+            elif fid == "sensor" and any(isinstance(c, C.DpiStages) for c in ctrls):
+                content = sensor.SensorPanel(ctx, ctrls)
             else:
                 content = self._generic(groups, ctrls)
             self.panel.add_feature(fid, _(title), themed(icon, FALLBACK_ICON), content, extra)
