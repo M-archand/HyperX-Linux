@@ -105,6 +105,7 @@ class MenuItem:
     enabled: bool = True
     separator: bool = False
     checked: bool | None = None  # None: no checkbox
+    key: str = ""  # what the item is, e.g. "mic:<device>"; keeps its menu id across rebuilds (default: label)
 
     def props(self) -> dict:
         if self.separator:
@@ -132,6 +133,8 @@ class Tray:
 
     def __post_init__(self):
         self._revision = 1
+        self._ids: dict[str, int] = {}  # item key -> dbusmenu id, never reused for another key
+        self._assign_ids()
         self._bus = Gio.bus_get_sync(Gio.BusType.SESSION)
         # Inside Flatpak the app may not own arbitrary bus names, so it registers its unique
         # connection name instead (allowed by the spec; KDE, COSMIC and AppIndicator accept it).
@@ -173,6 +176,7 @@ class Tray:
 
     def set_menu(self, items: list[MenuItem]) -> None:
         self.items = items
+        self._assign_ids()
         self._revision += 1
         self._emit(MENU_PATH, "com.canonical.dbusmenu", "LayoutUpdated", GLib.Variant("(ui)", (self._revision, 0)))
 
@@ -202,20 +206,29 @@ class Tray:
         invocation.return_value(None)
 
     # ------------------------------------------------------------ menu
-    def _item_variant(self, idx: int) -> GLib.Variant:
-        return GLib.Variant("(ia{sv}av)", (idx + 1, self.items[idx].props(), []))
+    def _assign_ids(self) -> None:
+        """An item keeps its id when the menu is rebuilt, and an id never passes to another item. Events
+        carry no layout revision, so a click in a menu opened before a device (dis)connected still
+        reaches the item it was meant for, or nothing (never the item that moved into its place)."""
+        count: dict[str, int] = {}
+        ids = []
+        for item in self.items:
+            base = item.key or ("separator" if item.separator else item.label)
+            count[base] = count.get(base, 0) + 1
+            key = base if count[base] == 1 else f"{base}#{count[base]}"
+            ids.append(self._ids.setdefault(key, len(self._ids) + 1))
+        self._by_id = dict(zip(ids, self.items))
 
     def _layout(self) -> GLib.Variant:
         root = {"children-display": GLib.Variant("s", "submenu")}
-        children = [self._item_variant(i) for i in range(len(self.items))]
+        children = [GLib.Variant("(ia{sv}av)", (i, item.props(), [])) for i, item in self._by_id.items()]
         return GLib.Variant("(u(ia{sv}av))", (self._revision, (0, root, children)))
 
     def _props_of(self, item_id: int) -> dict:
         if item_id == 0:
             return {"children-display": GLib.Variant("s", "submenu")}
-        if 1 <= item_id <= len(self.items):
-            return self.items[item_id - 1].props()
-        return {}
+        item = self._by_id.get(item_id)
+        return item.props() if item else {}
 
     def _menu_prop(self, conn, sender, path, iface, name):
         return {
@@ -225,18 +238,19 @@ class Tray:
             "IconThemePath": GLib.Variant("as", []),
         }.get(name)
 
-    def _fire(self, item_id: int, event: str) -> None:
-        if event == "clicked" and 1 <= item_id <= len(self.items):
-            action = self.items[item_id - 1].action
-            if action:
-                GLib.idle_add(action)
+    def _fire(self, item_id: int, event: str) -> bool:
+        """False: no such item in the current menu (it was removed while the menu was open)."""
+        item = self._by_id.get(item_id)
+        if item and event == "clicked" and item.action:
+            GLib.idle_add(item.action)
+        return item is not None or item_id == 0
 
     def _menu_call(self, conn, sender, path, iface, method, params, invocation):
         if method == "GetLayout":
             invocation.return_value(self._layout())
         elif method == "GetGroupProperties":
             ids = params.unpack()[0]
-            ids = ids or list(range(len(self.items) + 1))
+            ids = ids or [0, *self._by_id]
             out = [(i, self._props_of(i)) for i in ids]
             invocation.return_value(GLib.Variant("(a(ia{sv}))", (out,)))
         elif method == "GetProperty":
@@ -248,9 +262,8 @@ class Tray:
             self._fire(item_id, event)
             invocation.return_value(None)
         elif method == "EventGroup":
-            for item_id, event, _data, _ts in params.unpack()[0]:
-                self._fire(item_id, event)
-            invocation.return_value(GLib.Variant("(ai)", ([],)))
+            missing = [i for i, event, _data, _ts in params.unpack()[0] if not self._fire(i, event)]
+            invocation.return_value(GLib.Variant("(ai)", (missing,)))
         elif method == "AboutToShow":
             invocation.return_value(GLib.Variant("(b)", (False,)))
         elif method == "AboutToShowGroup":

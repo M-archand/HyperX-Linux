@@ -199,9 +199,10 @@ class App(Adw.Application):
             if drv.values.get("mic_mute"):
                 text += f" · {_('mic muted')}"
             lines.append(f"{s.name}: {text}")
-            items.append(MenuItem(label=f"{s.name}: {text}", enabled=False))
+            items.append(MenuItem(label=f"{s.name}: {text}", enabled=False, key=f"status:{s.key}"))
             if any(c.id == "mic_mute" for c in drv.controls) and drv.online and s.writable:
                 items.append(MenuItem(label=_("Mute microphone"), checked=bool(drv.values.get("mic_mute")),
+                                      key=f"mic:{s.key}",
                                       action=lambda s=s: self.set_control(s, "mic_mute",
                                                                          not s.driver.values.get("mic_mute"), False)))
         icon = battery_icon(*main_battery) if main_battery else "audio-headset-symbolic"
@@ -215,9 +216,9 @@ class App(Adw.Application):
         if force:
             self.tray.pixmaps = None  # make update() emit NewIcon
         self.tray.update(icon=icon, tooltip=tooltip, pixmaps=pixmaps)
-        menu = items + [MenuItem(separator=True), MenuItem(label=_("Open"), action=self.show_window),
-                        MenuItem(label=_("Quit"), action=self._quit)]
-        key = tuple((m.label, m.enabled, m.checked, m.separator) for m in menu)
+        menu = items + [MenuItem(separator=True), MenuItem(label=_("Open"), action=self.show_window, key="open"),
+                        MenuItem(label=_("Quit"), action=self._quit, key="quit")]
+        key = tuple((m.key, m.label, m.enabled, m.checked, m.separator) for m in menu)
         if key != self._last_menu:
             self._last_menu = key
             self.tray.set_menu(menu)
