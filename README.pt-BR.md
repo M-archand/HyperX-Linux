@@ -156,7 +156,7 @@ hyperx-linux diag             # relatório para issue
 
 Um programa usa os aparelhos por vez: `status`, `get`, `set` e `listen` não rodam com o app aberto
 (feche-o pelo menu da bandeja antes), e o app espera enquanto um deles roda. `list` e `diag` sempre
-funcionam.
+funcionam; com o app aberto, o `diag` mostra os valores que o app leu.
 
 ## Segurança
 

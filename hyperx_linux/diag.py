@@ -2,11 +2,13 @@
 
 Descriptors come from sysfs (no device access needed). Reads only run for drivers that
 are verified or community-confirmed, unless --probe is given. Serial numbers are not included.
+While the app runs it has the devices, so the values come from the copy it keeps (lock.py).
 """
 from __future__ import annotations
 
 import os
 import platform
+import time
 from collections import defaultdict
 
 from . import __version__
@@ -19,8 +21,10 @@ def _hexdump(data: bytes) -> str:
     return "\n".join(data[i:i + 16].hex(" ") for i in range(0, len(data), 16))
 
 
-def report(probe: bool = False, skip_reads: str | None = None) -> str:
-    """skip_reads: why the drivers' reads don't run (another program has the devices)."""
+def report(probe: bool = False, skip_reads: str | None = None, app: dict | None = None) -> str:
+    """skip_reads: why the drivers' reads don't run (another program has the devices).
+    app: the running app's snapshot of its devices (lock.read_snapshot), shown in their place."""
+    seen = app["devices"] if app else {}
     out = [f"## hyperx-linux diag\n\n- version: {__version__}\n- kernel: {platform.release()}\n{_environment()}"
            f"- app log: {log_path().replace(os.path.expanduser('~'), '~', 1)} (not included; attach it if the app showed an error)\n"]
     groups = defaultdict(list)
@@ -46,7 +50,9 @@ def report(probe: bool = False, skip_reads: str | None = None) -> str:
             out.append(f"- reports: {sizes or 'none'}")
             out.append(f"\n<details><summary>report descriptor ({len(n.raw_descriptor)} bytes)</summary>\n\n```\n"
                        f"{_hexdump(n.raw_descriptor)}\n```\n</details>\n")
-            if d and (d.support != Support.EXPERIMENTAL or probe):
+            if d and isinstance(seen.get(n.path), dict):  # read by the app already: no device access
+                out.append(_app_values(seen[n.path], app.get("time")))
+            elif d and (d.support != Support.EXPERIMENTAL or probe):
                 out.append(f"- read: skipped ({skip_reads})\n" if skip_reads else _read_values(n, d))
     return "\n".join(out)
 
@@ -66,6 +72,16 @@ def _read_values(info, driver_cls) -> str:
         return f"- read failed: {type(e).__name__}: {e}\n"
     finally:
         node.close()
+
+
+def _app_values(device: dict, changed: float | None) -> str:
+    age = f", last change {max(0, round(time.time() - changed))} s ago" if isinstance(changed, (int, float)) else ""
+    lines = [f"- read: by the running app{age}", f"- online: {device.get('online')}"]
+    if device.get("error"):
+        lines.append(f"- app error: {device['error']}")
+    values = device.get("values")
+    lines += [f"- {k}: {v}" for k, v in (values.items() if isinstance(values, dict) else ())]
+    return "\n".join(lines) + "\n"
 
 
 def _environment() -> str:

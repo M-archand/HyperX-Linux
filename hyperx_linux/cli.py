@@ -12,7 +12,7 @@ from .drivers import DRIVERS, Support, display_name, passive_note
 from .buttons import ButtonMapper
 from .drivers.ngenuity_kb import parse_hex
 from .hid import HidError
-from .lock import APP, Busy, DeviceLock
+from .lock import APP, Busy, DeviceLock, read_snapshot
 from .manager import EXPECTED_ERRORS, Device, discover
 
 COMMANDS = {"list", "status", "get", "set", "listen", "diag", "udev-rules", "devices"}
@@ -307,8 +307,9 @@ def cmd_diag(a) -> int:
     try:
         with DeviceLock("hyperx-linux diag"):
             print(report(probe=a.probe))
-    except Busy as e:  # descriptors come from sysfs: still worth a report
-        print(report(probe=a.probe, skip_reads=f"{e} is using the devices"))
+    except Busy as e:  # descriptors come from sysfs, values from what the app keeps: still worth a report
+        print(report(probe=a.probe, skip_reads=f"{e} is using the devices",
+                     app=read_snapshot(e) if e.holder == APP else None))
     return 0
 
 

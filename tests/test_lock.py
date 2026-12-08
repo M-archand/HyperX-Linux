@@ -6,11 +6,14 @@ import unittest
 from contextlib import redirect_stdout
 from unittest import mock
 
-from hyperx_linux import cli, lock
+from hyperx_linux import cli, diag, lock
+from hyperx_linux import controls as C
 from hyperx_linux import manager
 from hyperx_linux.config import Config
 from hyperx_linux.drivers import ngenuity_kb as O
-from hyperx_linux.lock import APP, Busy, DeviceLock
+from hyperx_linux.hid import NodeInfo, parse_descriptor
+from hyperx_linux.lock import APP, Busy, DeviceLock, read_snapshot
+from tests.test_manager import StreamingDriver
 from tests.test_origins65 import FakeKeyboard
 
 
@@ -51,6 +54,18 @@ class LockTests(unittest.TestCase):
         open(blocker, "w").close()
         with self.assertLogs(lock.log):
             DeviceLock(APP, [os.path.join(blocker, "devices.lock")]).acquire()
+
+    def test_snapshot_is_read_through_the_holder_and_goes_with_it(self):
+        app = DeviceLock(APP, [self.path])
+        app.acquire()
+        app.write_snapshot({"time": 1.0, "devices": {"/dev/hidraw7": {"online": True}}})
+        with self.assertRaises(Busy) as caught:
+            DeviceLock("hyperx-linux diag", [self.path]).acquire()
+        self.assertEqual(read_snapshot(caught.exception)["devices"], {"/dev/hidraw7": {"online": True}})
+        self.assertEqual(oct(os.stat(os.path.join(os.path.dirname(self.path), "devices.json")).st_mode & 0o777),
+                         "0o600")
+        app.release()
+        self.assertIsNone(read_snapshot(caught.exception))  # no stale copy after the app quits
 
     def test_host_also_claims_the_flatpak_runtime_folder(self):
         runtime = os.path.join(self.dir, "run")
@@ -104,6 +119,16 @@ class CliTests(unittest.TestCase):
             cli.main(["diag"])
         self.assertIn("the HyperX Linux app", report.call_args.kwargs["skip_reads"])
 
+    def test_diag_uses_what_the_app_read(self):
+        app = DeviceLock(APP, [self.lock_path])
+        app.acquire()
+        self.addCleanup(app.release)
+        snapshot = {"time": 1.0, "devices": {"/dev/hidraw7": {"online": True, "values": {"dpi": "800"}}}}
+        app.write_snapshot(snapshot)
+        with mock.patch("hyperx_linux.diag.report") as report, redirect_stdout(io.StringIO()):
+            cli.main(["diag"])
+        self.assertEqual(report.call_args.kwargs["app"], snapshot)
+
     def test_set_reads_the_profile_before_writing_it(self):
         node = self.keyboard()
         with redirect_stdout(io.StringIO()):
@@ -113,6 +138,56 @@ class CliTests(unittest.TestCase):
         stored = node.features[write + 1]
         self.assertEqual((stored[5], stored[13]), (1, 0xFF))  # game mode on, brightness kept
         DeviceLock("probe", [self.lock_path]).acquire()  # the command let the devices go
+
+
+class SnapshotTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.lock = DeviceLock(APP, [os.path.join(tmp.name, "devices.lock")])
+        self.lock.acquire()
+        self.addCleanup(self.lock.release)
+        self.manager = manager.Manager(Config(os.path.join(tmp.name, "config.json")), self.lock)
+
+    def add(self, path, controls, values, online=True, error=None):
+        driver = types.SimpleNamespace(controls=controls, values=values)
+        self.manager.sessions[path] = types.SimpleNamespace(
+            info=types.SimpleNamespace(path=path), driver=driver, online=online, error=error,
+            kind=StreamingDriver.kind, name="Keyboard")
+
+    def published(self) -> dict:
+        return read_snapshot(Busy(APP, None, self.lock.paths[0]))["devices"]
+
+    def test_values_without_what_the_user_typed(self):
+        game = C.Toggle("game_mode", "Game mode", C.Group.KEYS)
+        self.add("/dev/hidraw7", (game, O.MACRO_RECORD, O.MACROS),
+                 {"game_mode": True, "macro_record": "my password", "macros": {"m": {"steps": "secret"}},
+                  "layout": "ANSI"})
+        self.manager._publish()
+        self.assertEqual(self.published(), {"/dev/hidraw7": {"online": True, "error": None,
+                                                             "values": {"game_mode": "True", "layout": "ANSI"}}})
+
+    def test_written_again_only_when_something_changed(self):
+        self.add("/dev/hidraw7", (), {"battery": 50})
+        with mock.patch.object(self.lock, "write_snapshot", wraps=self.lock.write_snapshot) as write:
+            for _ in range(3):
+                self.manager._publish()
+            self.manager.sessions["/dev/hidraw7"].driver.values["battery"] = 45
+            self.manager._publish()
+        self.assertEqual(write.call_count, 2)
+        self.assertEqual(self.published()["/dev/hidraw7"]["values"], {"battery": "45"})
+
+    def test_report_shows_the_app_values_instead_of_reading(self):
+        node = NodeInfo("/dev/hidraw7", 0x0951, 0x0001, 3, "Keyboard", 2, "1-4", 0x0100, parse_descriptor(b""), b"")
+        snapshot = {"time": 0, "devices": {"/dev/hidraw7": {"online": True, "error": "device busy",
+                                                            "values": {"brightness": "80"}}}}
+        with mock.patch.object(diag, "enumerate_nodes", lambda: [node]), \
+                mock.patch.object(diag, "find_driver", lambda n: StreamingDriver), \
+                mock.patch.object(diag, "Node", side_effect=AssertionError("opened the device")):
+            text = diag.report(skip_reads="the HyperX Linux app is using the devices", app=snapshot)
+        self.assertIn("- read: by the running app, last change", text)
+        self.assertIn("- online: True\n- app error: device busy\n- brightness: 80\n", text)
+        self.assertNotIn("skipped", text)
 
 
 if __name__ == "__main__":

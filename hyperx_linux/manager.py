@@ -13,7 +13,7 @@ from typing import Callable
 
 from . import audio, buttons
 from .config import Config
-from .controls import Control, Equalizer
+from .controls import ButtonMap, Control, Equalizer, KeyColors, KeyRemap, MacroList, Recorder
 from .drivers import Driver, Kind, Support, find_driver
 from .hid import HidError, Node, NodeInfo, enumerate_nodes
 from .lock import APP, Busy, DeviceLock
@@ -23,6 +23,8 @@ log = logging.getLogger(__name__)
 SCAN_SECONDS = 2.0
 KEEPALIVE_RETRY_MAX = 2.0  # seconds between keep-alives while the device keeps refusing them
 EXPECTED_ERRORS = (HidError, OSError, ValueError, KeyError, IndexError)  # the device or a value said no; else a bug
+# what the user typed or set up (recorded keystrokes, macro text, remaps): kept out of the diag snapshot
+PRIVATE_CONTROLS = (Recorder, MacroList, KeyRemap, KeyColors, ButtonMap)
 
 
 def discover() -> tuple[dict[str, tuple[NodeInfo, type[Driver]]], list[NodeInfo]]:
@@ -321,6 +323,7 @@ class Manager:
         # running makes the scan wait (busy says which) instead of sharing the devices with it
         self.device_lock = device_lock or DeviceLock(APP)
         self.busy: Busy | None = None
+        self._published: dict | None = None  # the last snapshot written for diag
         self.sessions: dict[str, Session] = {}
         # changed by the scan thread under _lock; others read copies through the properties below
         self._unsupported: list[NodeInfo] = []  # HyperX devices without a driver
@@ -422,6 +425,7 @@ class Manager:
                 continue
             try:
                 self.scan_once()
+                self._publish()
                 error = None
             except Exception as e:  # never let discovery die
                 error = f"{type(e).__name__}: {e}"
@@ -431,6 +435,23 @@ class Manager:
                 self.scan_error = error
                 self.on_change(None, "scan_error", error)
             self._stop.wait(SCAN_SECONDS)
+
+    def _publish(self) -> None:
+        """Save what the sessions read from their devices for `hyperx-linux diag`, which can't open
+        them while the app runs. Only the driver's values, as diag would read them itself."""
+        devices = {}
+        for s in self.list():
+            private = {c.id for c in s.driver.controls if isinstance(c, PRIVATE_CONTROLS)}
+            devices[s.info.path] = {"online": s.online, "error": s.error,
+                                    "values": {k: str(v) for k, v in dict(s.driver.values).items()
+                                               if k not in private}}
+        if devices == self._published:
+            return
+        try:
+            self.device_lock.write_snapshot({"time": time.time(), "devices": devices})
+        except OSError as e:
+            log.warning("can't save the device snapshot for diag: %s", e)
+        self._published = devices  # tried: not again every scan, only when something changes
 
     def _remove(self, session: Session) -> None:
         with self._lock:
