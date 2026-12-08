@@ -179,6 +179,8 @@ PT_BR = {
     "Show in tray only": "Iniciar só na bandeja",
     "Desktop notifications": "Notificações na área de trabalho",
     "Start in the tray at login": "Iniciar na bandeja ao entrar",
+    "Running in the background. Open HyperX Linux from the app menu to show the window.":
+        "Rodando em segundo plano. Abra o HyperX Linux pelo menu de aplicativos para mostrar a janela.",
     "Notify when the microphone is muted": "Avisar ao mutar o microfone",
     "Low battery warning (%)": "Avisar bateria baixa em (%)",
     "Allow experimental drivers": "Permitir drivers experimentais",

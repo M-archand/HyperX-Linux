@@ -36,6 +36,7 @@ class App(Adw.Application):
         self._low_warned: set[str] = set()
         self._seen: dict[tuple[str, str], object] = {}  # last value per (device, key) for notifications
         self._last_menu = None
+        self._said_background = False
         self.add_main_option("background", ord("b"), GLib.OptionFlags.NONE, GLib.OptionArg.NONE,
                              _("Show in tray only"), None)
 
@@ -51,9 +52,11 @@ class App(Adw.Application):
             self.add_action(act)
         self.set_accels_for_action("app.quit", ["<Ctrl>q"])
         try:
-            self.tray = Tray(app_id="hyperx-linux", title=APP_NAME, on_activate=self.show_window)
+            self.tray = Tray(app_id="hyperx-linux", title=APP_NAME, on_activate=self.show_window,
+                             on_shown=self._on_tray_shown)
         except GLib.Error as e:
             applog.log.warning("tray unavailable: %s", e.message)
+            GLib.idle_add(self._on_tray_shown, False)
         Adw.StyleManager.get_default().connect("notify::dark", lambda *_a: self._update_tray(force=True))
         self._update_tray()
         self._watch_sleep()
@@ -80,8 +83,27 @@ class App(Adw.Application):
     def show_window(self):
         if self.window is None:
             self.window = Window(self)
+            self.window.connect("close-request", self._on_close_request)
         self.window.present()
         return False
+
+    @property
+    def _has_tray(self) -> bool:
+        return bool(self.tray and self.tray.shown)
+
+    def _on_close_request(self, _window) -> bool:
+        if not self._has_tray:  # a hidden window could only come back by launching the app again
+            self._quit()
+        return False  # with a tray: hidden (hide-on-close), the tray icon opens it again
+
+    def _on_tray_shown(self, shown: bool) -> None:
+        """Running without a window and nothing on screen to show it: say once how to open it."""
+        applog.log.info("tray %s", "shown" if shown else "unavailable: closing the window quits")
+        if shown or self._said_background or (self.window is not None and self.window.get_visible()):
+            return
+        self._said_background = True
+        self._notify("background", APP_NAME,
+                     _("Running in the background. Open HyperX Linux from the app menu to show the window."))
 
     def _quit(self):
         self.manager.stop()

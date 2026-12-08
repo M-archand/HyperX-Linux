@@ -16,7 +16,9 @@ is an unofficial replacement for NGENUITY, which only exists for Windows.
   panel at the bottom (Lighting, Keys, Audio, Spatial audio, Buttons, Settings). Every page is built
   from the device's driver.
 - A **tray icon** with battery level and a microphone mute toggle (any StatusNotifierItem tray:
-  KDE, COSMIC, GNOME with the AppIndicator extension, waybar…).
+  KDE, COSMIC, GNOME with the AppIndicator extension, waybar…). Without a tray (GNOME without the
+  extension), closing the window quits the app. Started at login, it runs in the background and says
+  so in a notification: open it from the app menu to show the window.
 - **Desktop notifications**: low battery, fully charged, microphone muted, device connected or
   disconnected.
 - An **audio engine for headsets**, the Linux take on NGENUITY's: virtual 7.1 spatial audio, a

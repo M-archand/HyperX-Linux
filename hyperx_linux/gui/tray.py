@@ -130,8 +130,11 @@ class Tray:
     tooltip: str = ""
     items: list[MenuItem] = field(default_factory=list)
     pixmaps: list[tuple[int, int, bytes]] | None = None  # drawn icon; takes precedence over `icon`
+    on_shown: Callable[[bool], None] = lambda shown: None  # a tray appeared (True) or went away (False)
 
     def __post_init__(self):
+        # a StatusNotifierWatcher shows the icon (vanilla GNOME has none); None until the bus answers
+        self.shown: bool | None = None
         self._revision = 1
         self._ids: dict[str, int] = {}  # item key -> dbusmenu id, never reused for another key
         self._assign_ids()
@@ -150,8 +153,20 @@ class Tray:
             Gio.bus_own_name_on_connection(self._bus, self._name, Gio.BusNameOwnerFlags.NONE, None, None)
         # Register now, and again whenever the panel (watcher) restarts.
         Gio.bus_watch_name_on_connection(
-            self._bus, WATCHER, Gio.BusNameWatcherFlags.NONE, lambda *a: self._register(), None
+            self._bus, WATCHER, Gio.BusNameWatcherFlags.NONE, self._watcher_appeared, self._watcher_vanished
         )
+
+    def _watcher_appeared(self, *_a) -> None:
+        self._register()
+        self._set_shown(True)
+
+    def _watcher_vanished(self, *_a) -> None:
+        self._set_shown(False)
+
+    def _set_shown(self, shown: bool) -> None:
+        if shown != self.shown:
+            self.shown = shown
+            self.on_shown(shown)
 
     def _register(self) -> None:
         self._bus.call(

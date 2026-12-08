@@ -81,5 +81,81 @@ class TrayMenuIds(unittest.TestCase):
         self.assertEqual([i for i, _p in props], [0, *self.ids().values()])
 
 
+
+@unittest.skipIf(tray is None, "PyGObject not installed")
+class TrayHost(unittest.TestCase):
+    """Whether a StatusNotifierWatcher (the panel side) is there to show the icon."""
+
+    def setUp(self):
+        patches = [
+            mock.patch.object(tray.Gio, "bus_get_sync", return_value=mock.MagicMock()),
+            mock.patch.object(tray.Gio, "bus_own_name_on_connection"),
+            mock.patch.object(tray.os.path, "exists", return_value=False),
+        ]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        self.events: list[bool] = []
+        with mock.patch.object(tray.Gio, "bus_watch_name_on_connection") as watch:
+            self.tray = tray.Tray(app_id="test", title="Test", on_activate=lambda: None,
+                                  on_shown=self.events.append)
+        self.appeared, self.vanished = watch.call_args.args[3:5]
+
+    def test_unknown_until_the_bus_answers(self):
+        self.assertIsNone(self.tray.shown)
+        self.assertEqual(self.events, [])
+
+    def test_no_watcher(self):  # vanilla GNOME
+        self.vanished(None, tray.WATCHER)
+        self.assertFalse(self.tray.shown)
+        self.assertEqual(self.events, [False])
+
+    def test_panel_restart(self):
+        self.appeared(None, tray.WATCHER, ":1.5")
+        self.vanished(None, tray.WATCHER)
+        self.appeared(None, tray.WATCHER, ":1.9")
+        self.assertEqual(self.events, [True, False, True])
+        self.assertEqual(self.tray._bus.call.call_count, 2)  # registered with each new watcher
+
+
+try:
+    from hyperx_linux.gui import app as gui_app
+except (ImportError, ValueError):  # no GTK 4 / libadwaita
+    gui_app = None
+
+
+@unittest.skipIf(gui_app is None, "GTK 4 / libadwaita not installed")
+class AppWithoutTray(unittest.TestCase):
+    """With no tray, a hidden window could only come back by launching the app again."""
+
+    def setUp(self):
+        with mock.patch.object(gui_app, "Manager"), mock.patch.object(gui_app, "Notifier"):
+            self.app = gui_app.App()
+        self.app.manager.config = {"notifications": True}
+        self.app._quit = mock.Mock()
+
+    def test_closing_the_window_quits_without_a_tray(self):
+        self.app.tray = None
+        self.assertFalse(self.app._on_close_request(None))
+        self.app._quit.assert_called_once()
+
+    def test_closing_the_window_hides_it_with_a_tray(self):
+        self.app.tray = mock.Mock(shown=True)
+        self.app._on_close_request(None)
+        self.app._quit.assert_not_called()
+
+    def test_background_start_without_a_tray_says_how_to_open_it_once(self):
+        self.app._on_tray_shown(False)
+        self.app._on_tray_shown(True)
+        self.app._on_tray_shown(False)
+        self.app.notifier.notify.assert_called_once()
+        self.assertEqual(self.app.notifier.notify.call_args.args[0], "background")
+
+    def test_no_notice_when_the_window_is_open(self):
+        self.app.window = mock.Mock(get_visible=lambda: True)
+        self.app._on_tray_shown(False)
+        self.app.notifier.notify.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
