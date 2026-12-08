@@ -1,6 +1,14 @@
+import errno
+import os
+import tempfile
+import threading
+import time
+import types
 import unittest
+from unittest import mock
 
-from hyperx_linux.hid import parse_descriptor
+from hyperx_linux import hid
+from hyperx_linux.hid import HidError, parse_descriptor
 
 # Cloud III S Wireless dongle (03f0:02cc), interface 3, read from sysfs
 CLOUD3S_DONGLE = bytes.fromhex(
@@ -33,6 +41,83 @@ class Descriptor(unittest.TestCase):
         self.assertTrue(self.d.has_page(0x01C0))
         self.assertTrue(self.d.has_page(0x000C, 0x0001))
         self.assertFalse(self.d.has_page(0xFF00))
+
+
+class NodeLifecycleTests(unittest.TestCase):
+    """A FIFO stands in for the hidraw node."""
+
+    def node(self) -> hid.Node:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = os.path.join(tmp.name, "hidraw")
+        os.mkfifo(path)
+        node = hid.Node(types.SimpleNamespace(path=path))
+        self.addCleanup(node._thread.join, 2)  # cleanups run last-first: close, then wait for the reader
+        self.addCleanup(node.close)
+        return node
+
+    def test_no_io_after_close_even_on_a_reused_fd_number(self):
+        node = self.node()
+        number = node.fd
+        node.close()
+        r, w = os.pipe()  # the next file opened gets the lowest free number: the node's old one
+        self.addCleanup(os.close, r)
+        self.addCleanup(os.close, w)
+        os.set_blocking(r, False)
+        with mock.patch.object(hid.fcntl, "ioctl") as ioctl:
+            for call in (lambda: node.write(b"\x00x"), lambda: node.set_feature(b"\x00x"),
+                         lambda: node.get_feature(0, 65), lambda: node.get_input(0, 65)):
+                with self.assertRaisesRegex(HidError, "device closed"):
+                    call()
+        ioctl.assert_not_called()
+        if w == number:
+            with self.assertRaises(BlockingIOError):
+                os.read(r, 64)  # nothing reached the other file
+
+    def test_close_waits_for_io_in_flight(self):
+        node = self.node()
+        events = []
+
+        def slow_ioctl(fd, request, buf):
+            events.append("ioctl start")
+            time.sleep(0.2)
+            events.append("ioctl end")
+        with mock.patch.object(hid.fcntl, "ioctl", slow_ioctl):
+            job = threading.Thread(target=node.set_feature, args=(b"\x00x",))
+            job.start()
+            time.sleep(0.05)
+            node.close()
+            events.append("closed")
+            job.join()
+        self.assertEqual(events, ["ioctl start", "ioctl end", "closed"])
+
+    def test_unplug_calls_on_close_once(self):
+        node = self.node()
+        calls = []
+        node.on_close = lambda: calls.append(True)
+        writer = os.open(node.info.path, os.O_WRONLY | os.O_NONBLOCK)
+        self.addCleanup(os.close, writer)
+        real_read = os.read
+
+        def unplugged(fd, n):
+            if fd == node.fd:
+                raise OSError(errno.ENODEV, "No such device")
+            return real_read(fd, n)
+        with mock.patch.object(hid.os, "read", unplugged):
+            os.write(writer, b"\x01")
+            node._thread.join(2)
+        node.close()
+        self.assertTrue(node.closed)
+        self.assertEqual(calls, [True])
+
+    def test_closing_it_does_not_call_on_close(self):
+        node = self.node()
+        calls = []
+        node.on_close = lambda: calls.append(True)
+        node.close()
+        node._thread.join(2)
+        self.assertFalse(node._thread.is_alive())
+        self.assertEqual(calls, [])
 
 
 if __name__ == "__main__":

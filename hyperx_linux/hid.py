@@ -177,7 +177,10 @@ def enumerate_nodes(vids: tuple[int, ...] = HYPERX_VIDS) -> list[NodeInfo]:
 
 # ---------------------------------------------------------------------- node
 class Node:
-    """An open hidraw node. A reader thread hands every input report to the listeners."""
+    """An open hidraw node. A reader thread hands every input report to the listeners.
+
+    Every use of the fd and close() take _io, and I/O checks _closed under it: once closed, the fd number
+    can belong to the next device opened, so a job still running must fail instead of writing to it."""
 
     def __init__(self, info: NodeInfo):
         self.info = info
@@ -192,6 +195,7 @@ class Node:
         self._failed_listeners: list[Callable[[bytes], None]] = []  # logged already
         self.on_close: Callable[[], None] | None = None
         self.lock = threading.Lock()  # serialises request/response exchanges
+        self._io = threading.Lock()  # one fd operation at a time, and none once closed
         self._cv = threading.Condition()
         self._inbox: list[bytes] = []
         self._watching = 0
@@ -204,20 +208,39 @@ class Node:
         return self._closed
 
     def close(self) -> None:
-        if not self._closed:
+        self._close()
+
+    def _close(self) -> bool:
+        """Close the fd once it is free; True if this call closed it."""
+        with self._io:
+            if self._closed:
+                return False
             self._closed = True
             try:
                 os.close(self.fd)
             except OSError:
                 pass
+            return True
+
+    def _ioctl(self, what: str, request: int, buf: bytearray):
+        with self._io:
+            if self._closed:
+                raise HidError(f"{what} failed: device closed")
+            try:
+                return fcntl.ioctl(self.fd, request, buf)
+            except OSError as e:
+                raise HidError(f"{what} failed: {e}") from e
 
     def _reader(self) -> None:
         while not self._closed:
             try:
-                ready, _, _ = select.select([self.fd], [], [], 0.5)
+                ready, _, _ = select.select([self.fd], [], [], 0.5)  # outside _io: it waits
                 if not ready:
                     continue
-                data = os.read(self.fd, 4096)
+                with self._io:
+                    if self._closed:  # closed while waiting; the number may be another device's now
+                        break
+                    data = os.read(self.fd, 4096)  # O_NONBLOCK: never waits holding _io
             except OSError as e:
                 if e.errno in (errno.EAGAIN, errno.EINTR):
                     continue
@@ -240,45 +263,35 @@ class Node:
                         self._failed_listeners.append(cb)
                         log.exception("%s: input listener %s failed", self.info.path,
                                       getattr(cb, "__qualname__", cb))
-        was_open = not self._closed
-        self.close()
-        if was_open and self.on_close:
+        if self._close() and self.on_close:  # unplugged, not closed by the app
             self.on_close()
 
     # -------------------------------------------------------------- writes
     def write(self, report: bytes) -> None:
         """Output report; first byte is the report id (0 if the device has none)."""
-        if self._closed:
-            raise HidError("device closed")
-        try:
-            os.write(self.fd, report)
-        except OSError as e:
-            raise HidError(f"write failed: {e}") from e
+        with self._io:
+            if self._closed:
+                raise HidError("write failed: device closed")
+            try:
+                os.write(self.fd, report)
+            except OSError as e:
+                raise HidError(f"write failed: {e}") from e
 
     def set_feature(self, report: bytes) -> None:
         buf = bytearray(report)
-        try:
-            fcntl.ioctl(self.fd, _hidioc(HIDIOCSFEATURE, len(buf)), buf)
-        except OSError as e:
-            raise HidError(f"set_feature failed: {e}") from e
+        self._ioctl("set_feature", _hidioc(HIDIOCSFEATURE, len(buf)), buf)
 
     def get_feature(self, report_id: int, length: int) -> bytes:
         """length includes the report id byte."""
         buf = bytearray(length)
         buf[0] = report_id
-        try:
-            n = fcntl.ioctl(self.fd, _hidioc(HIDIOCGFEATURE, length), buf)
-        except OSError as e:
-            raise HidError(f"get_feature failed: {e}") from e
+        n = self._ioctl("get_feature", _hidioc(HIDIOCGFEATURE, length), buf)
         return bytes(buf[:n] if isinstance(n, int) and n > 0 else buf)
 
     def get_input(self, report_id: int, length: int) -> bytes:
         buf = bytearray(length)
         buf[0] = report_id
-        try:
-            n = fcntl.ioctl(self.fd, _hidioc(HIDIOCGINPUT, length), buf)
-        except OSError as e:
-            raise HidError(f"get_input failed: {e}") from e
+        n = self._ioctl("get_input", _hidioc(HIDIOCGINPUT, length), buf)
         return bytes(buf[:n] if isinstance(n, int) and n > 0 else buf)
 
     # ------------------------------------------------------------ exchange
