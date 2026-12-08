@@ -179,7 +179,13 @@ def _box(cr, x, y, w, h, text: str, state: str, dark: bool, accent) -> None:
 
 def _text(cr, x, y, w, h, text: str, rgba) -> None:
     """Centred lines in the app's typeface, smaller if they don't fit, cut short if still too long."""
+    import cairo
+    options = cairo.FontOptions()  # grey antialiasing: subpixel colours fringe on a see-through surface
+    options.set_antialias(cairo.ANTIALIAS_GRAY)
+    cr.set_font_options(options)
     layout = PangoCairo.create_layout(cr)
+    PangoCairo.context_set_font_options(layout.get_context(), options)
+    layout.context_changed()
     layout.set_alignment(Pango.Alignment.CENTER)
     layout.set_text(text, -1)
     font = Pango.FontDescription.from_string(theme.FONT)
