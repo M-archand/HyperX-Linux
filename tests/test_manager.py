@@ -253,6 +253,53 @@ class SessionWorkerTests(SessionTestCase):
         self.assertFalse(thread.is_alive())
 
 
+class SlowKeepalive(StreamingDriver):
+    """Each keep-alive takes a while, like a keyboard frame of several feature reports."""
+    sending = False
+
+    def keepalive(self) -> None:
+        self.sending = True
+        time.sleep(0.05)
+        self.keepalives += 1
+        self.sending = False
+
+
+class PauseTests(SessionTestCase):
+    def running(self, driver_cls) -> manager.Session:
+        s = self.session(driver_cls)
+        self.manager.sessions[s.key] = s
+        self.start(s)
+        return s
+
+    def test_pause_returns_once_no_frame_is_being_sent(self):
+        s = self.running(SlowKeepalive)
+        time.sleep(0.12)  # mid-stream
+        self.assertTrue(self.manager.pause())
+        self.assertFalse(s.driver.sending)
+        sent = s.driver.keepalives
+        time.sleep(0.2)
+        self.assertEqual(s.driver.keepalives, sent)  # nothing while the system sleeps
+        self.manager.resume()
+        time.sleep(0.2)
+        self.assertGreater(s.driver.keepalives, sent)
+
+    def test_a_busy_worker_does_not_hold_sleep_forever(self):
+        s = self.running(IdleDevice)
+        s.submit(lambda: time.sleep(0.5))  # e.g. saving lighting to the keyboard
+        time.sleep(0.02)
+        start = time.monotonic()
+        with self.assertLogs(manager.log, "WARNING") as logs:
+            self.assertFalse(self.manager.pause(timeout=0.1))
+        self.assertLess(time.monotonic() - start, 0.3)
+        self.assertIn("still busy when the system went to sleep", logs.output[0])
+
+    def test_closed_sessions_are_not_waited_for(self):
+        s = self.session(IdleDevice)  # worker never started
+        self.manager.sessions[s.key] = s
+        s.node.closed = True
+        self.assertTrue(self.manager.pause(timeout=1.0))
+
+
 class ManagerScanTests(unittest.TestCase):
     def manager(self) -> manager.Manager:
         tmp = tempfile.TemporaryDirectory()

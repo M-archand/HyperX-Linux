@@ -22,6 +22,7 @@ log = logging.getLogger(__name__)
 
 SCAN_SECONDS = 2.0
 KEEPALIVE_RETRY_MAX = 2.0  # seconds between keep-alives while the device keeps refusing them
+PAUSE_WAIT_SECONDS = 3.0  # how long pause() waits for the workers; logind's delay inhibitors get 5 s
 EXPECTED_ERRORS = (HidError, OSError, ValueError, KeyError, IndexError)  # the device or a value said no; else a bug
 # what the user typed or set up (recorded keystrokes, macro text, remaps): kept out of the diag snapshot
 PRIVATE_CONTROLS = (Recorder, MacroList, KeyRemap, KeyColors, ButtonMap)
@@ -353,6 +354,25 @@ class Manager:
 
     def start(self) -> None:
         self._thread.start()
+
+    def pause(self, timeout: float = PAUSE_WAIT_SECONDS) -> bool:
+        """Stop the keep-alives (lighting frames) before the system sleeps. Returns once no worker is
+        in the middle of one, or False after timeout (a long job, e.g. saving lighting, holds one)."""
+        self.paused = True
+        deadline = time.monotonic() + timeout
+        barriers = []
+        for s in self.list():
+            if not s.closed:
+                done = threading.Event()
+                s.submit(done.set)  # runs after the job or keep-alive in progress; the next one sees paused
+                barriers.append((s, done))
+        busy = [s.name for s, done in barriers if not done.wait(max(0.0, deadline - time.monotonic()))]
+        if busy:
+            log.warning("still busy when the system went to sleep: %s", ", ".join(busy))
+        return not busy
+
+    def resume(self) -> None:
+        self.paused = False
 
     def stop(self) -> None:
         self._stop.set()

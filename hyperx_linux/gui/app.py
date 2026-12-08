@@ -38,6 +38,9 @@ class App(Adw.Application):
         self._seen: dict[tuple[str, str], object] = {}  # last value per (device, key) for notifications
         self._last_menu = None
         self._said_background = False
+        self._sleep_bus: Gio.DBusConnection | None = None
+        self._sleep_fd: int | None = None  # logind delay inhibitor, see _watch_sleep
+        self._sleep_warned = False
         self.add_main_option("background", ord("b"), GLib.OptionFlags.NONE, GLib.OptionArg.NONE,
                              _("Show in tray only"), None)
 
@@ -64,16 +67,46 @@ class App(Adw.Application):
         self.manager.start()
 
     def _watch_sleep(self):
-        """Pause lighting streams before suspend: some keyboards stop waking the PC otherwise."""
+        """Pause lighting streams before suspend: some keyboards stop waking the PC otherwise. A delay
+        inhibitor makes logind wait for that (up to its InhibitDelayMaxSec, 5 s by default) instead of
+        suspending while a frame is on its way; it is let go once the workers are idle, and taken
+        again on resume. The handler runs on the main loop, so a resume never overtakes a pause."""
         try:
             bus = Gio.bus_get_sync(Gio.BusType.SYSTEM)
         except GLib.Error:
             return
+        self._sleep_bus = bus
+        self._inhibit_sleep()
 
         def on_signal(_conn, _sender, _path, _iface, _signal, params):
-            self.manager.paused = bool(params.unpack()[0])
+            if params.unpack()[0]:
+                self.manager.pause()
+                self._release_sleep()
+            else:
+                self.manager.resume()
+                self._inhibit_sleep()
         bus.signal_subscribe("org.freedesktop.login1", "org.freedesktop.login1.Manager", "PrepareForSleep",
                              "/org/freedesktop/login1", None, Gio.DBusSignalFlags.NONE, on_signal)
+
+    def _inhibit_sleep(self) -> None:
+        if self._sleep_fd is not None or self._sleep_bus is None:
+            return
+        try:
+            reply, fds = self._sleep_bus.call_with_unix_fd_list_sync(
+                "org.freedesktop.login1", "/org/freedesktop/login1", "org.freedesktop.login1.Manager", "Inhibit",
+                GLib.Variant("(ssss)", ("sleep", APP_NAME, "Stops device lighting before sleep", "delay")),
+                GLib.VariantType("(h)"), Gio.DBusCallFlags.NONE, -1, None, None)
+        except GLib.Error as e:  # e.g. no logind: lighting is still paused, only without the wait
+            if not self._sleep_warned:
+                self._sleep_warned = True
+                applog.log.warning("can't delay sleep, lighting may still be sent while suspending: %s", e.message)
+            return
+        self._sleep_fd = fds.steal_fds()[reply.unpack()[0]]  # logind holds the inhibitor while this stays open
+
+    def _release_sleep(self) -> None:
+        fd, self._sleep_fd = self._sleep_fd, None
+        if fd is not None:
+            os.close(fd)
 
     def do_command_line(self, cmdline):
         opts = cmdline.get_options_dict().end().unpack()
