@@ -302,8 +302,11 @@ every button edge and on wake; there is no periodic heartbeat.
   preview. The layout is data: an 800 x 530 canvas, the picture's place in it, the LED areas and, per
   button, the box and the leader's start, corner and end. Drawn with NGENUITY's rules: fit with a 92 x 50 px
   margin and one scale, LED areas under the picture (lit in the mouse's colour and brightness), then the
-  picture, the leaders, the boxes. On the Buttons tab a click on a box opens that button's row; a remapped
-  button's box shows its action. Left click is not shown; DPI is shown greyed out, as it is the
+  picture, the leaders, the boxes. On the Buttons tab a click on a box selects that button (its box is
+  drawn empty until a new action is chosen; nothing changes until then) and the panel below works like
+  NGENUITY's: an Assignments column (Keys / Buttons, Macro, Other: original function, disabled, run a
+  command; Reset) and a searchable keycap picker with Alphanumeric, Special, Media and Mouse categories.
+  A remapped button's box shows its action. Left click is not shown; DPI is shown greyed out, as it is the
   firmware's. Haste Wireless: a photo whose wheel LED is see-through; Dart: our own drawing (`gui/art.py`).
 - Reads: `46` (link, receiver models), `51 00 00`, `53 00 00` (the whole stage table, min/max, lift-off),
   `50 03` (polling only), `52 00 00` (brightness `[7]`, colour `[8..10]` when the effect nibble is 0).

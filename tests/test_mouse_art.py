@@ -30,6 +30,15 @@ LAYOUTS = (mouse_layouts.HASTE_WIRELESS, mouse_layouts.DART)
 REMAPPABLE = {button for button, _label in MOUSE_BUTTONS.values()}
 
 
+def widgets(root):
+    """The widgets under root (root first), in tree order."""
+    yield root
+    child = root.get_first_child()
+    while child is not None:
+        yield from widgets(child)
+        child = child.get_next_sibling()
+
+
 class Fit(unittest.TestCase):
     def setUp(self):
         self.a = C.DeviceArt(canvas=(800, 400), art="x.png", art_rect=(300, 0, 200, 400), labels=(
@@ -177,7 +186,7 @@ class Page(unittest.TestCase):
         self.page = DevicePage(self.session, lambda _s, cid, v, live: self.sent.append((cid, v)),
                                lambda: 20, lambda _s, _n: None)
         self.preview = self.page.mouse
-        self.row = self.page.rows["buttons"]
+        self.panel = self.page.buttons_panel
 
     def test_preview_shows_the_colour_and_the_remaps(self):
         self.assertIsNotNone(self.preview)
@@ -202,47 +211,121 @@ class Page(unittest.TestCase):
         self.assertEqual(self.preview.states()["dpi"], "inaccessible")
         self.assertEqual(self.preview.pickable, {"right", "middle", "back", "forward"})
 
-    def click(self, button):
-        a = self.preview.art
-        lb = next(lb for lb in a.labels if lb.button == button)
-        scale, ox, oy = a.fit(760, 430)
-        x, y = ox + (lb.box[0] + lb.box[2] / 2) * scale, oy + (lb.box[1] + lb.box[3] / 2) * scale
+    def at(self, x, y):
         with mock.patch.object(self.preview, "get_width", return_value=760), \
                 mock.patch.object(self.preview, "get_height", return_value=430):
             self.preview._click_at(x, y)
 
-    def picked_rows(self):
-        found, stack = [], [self.row]
-        while stack:
-            w = stack.pop()
-            if w.has_css_class("hx-picked"):
-                found.append(w.get_title())
-            child = w.get_first_child()
-            while child is not None:
-                stack.append(child)
-                child = child.get_next_sibling()
-        return found
+    def click(self, button):
+        a = self.preview.art
+        lb = next(lb for lb in a.labels if lb.button == button)
+        scale, ox, oy = a.fit(760, 430)
+        self.at(ox + (lb.box[0] + lb.box[2] / 2) * scale, oy + (lb.box[1] + lb.box[3] / 2) * scale)
 
-    def test_a_click_on_a_box_opens_its_row(self):
+    def test_the_buttons_tab_is_the_ngenuity_picker(self):
+        self.assertNotIn("buttons", self.page.rows)
+        self.assertIsNotNone(self.panel)
+        editor = set(widgets(self.panel.macros_row))  # the macro editor keeps its play-mode dropdown
+        self.assertFalse([w for w in widgets(self.panel) if isinstance(w, Gtk.DropDown) and w not in editor])
+        rows = [w.cid for w in widgets(self.panel.categories) if isinstance(w, Gtk.ListBoxRow)]
+        self.assertEqual(rows, ["keys", "macro", "other"])
+
+    def test_nothing_selected_dims_the_picker(self):
         self.page.panel.select("buttons")
+        p = self.panel
+        for w in (p.picker, p.reset, p.other_caps["disabled"]):
+            self.assertFalse(w.is_sensitive(), w)
+        self.assertEqual(p.title.get_label(), "Click a button on the mouse to change it")
+        self.assertTrue(p.categories.is_sensitive())
+
+    def test_a_click_on_a_box_selects_it_and_empties_its_box(self):
+        self.page.panel.select("buttons")
+        p = self.panel
         self.click("forward")
         self.assertEqual(self.preview.selected, "forward")
         self.assertEqual(self.preview.states()["forward"], "selected")
-        self.assertEqual(self.picked_rows(), ["Front side button (mouse 5, forward)"])
+        self.assertEqual(self.preview.texts()["forward"], "")
+        self.assertEqual(self.sent, [])
+        self.assertEqual(p.selected, "forward")
+        self.assertTrue(p.picker.is_sensitive())
+        self.assertEqual(p.title.get_label(), "Front side button (mouse 5, forward)")
+        self.assertEqual(p.now.get_label(), "Now: Original function")
         self.click("dpi")  # the firmware's: nothing happens
         self.assertEqual(self.preview.selected, "forward")
+        self.assertEqual(p.selected, "forward")
+        self.click("back")
+        self.assertEqual(self.preview.texts()["forward"], "MOUSE 5")
+        self.assertEqual(self.preview.texts()["back"], "")
+        self.assertEqual(p.now.get_label(), "Now: Media: Play/pause")
+        self.assertTrue(p.picker.caps["media:play-pause"].has_css_class("hx-current"))
+        self.assertEqual(self.sent, [])
+        self.assertEqual(self.preview.actions, {"back": "media:play-pause"})
+
+    def test_a_keycap_sends_the_new_action_and_the_box_shows_it(self):
+        self.page.panel.select("buttons")
+        self.click("back")
+        self.panel.picker.caps["a"].emit("clicked")
+        self.assertEqual(self.sent[-1], ("buttons", {"back": "a"}))
+        self.assertIsNone(self.preview.blank)
+        self.page.apply("buttons", {"back": "a"})
+        self.assertEqual(self.preview.texts()["back"], "A")
+        self.assertEqual(self.preview.selected, "back")
+        self.assertEqual(self.panel.selected, "back")
+        self.assertEqual(self.panel.now.get_label(), "Now: A")
+        self.assertTrue(self.panel.picker.caps["a"].has_css_class("hx-current"))
+
+    def test_releasing_restores_the_old_text(self):
+        self.page.panel.select("buttons")
+        p = self.panel
+        self.click("back")
+        self.at(1, 1)  # beside the boxes
+        self.assertEqual(self.preview.texts()["back"], "Media: Play/pause")
+        self.assertFalse(p.picker.is_sensitive())
+        self.click("forward")
         self.page.panel.select("lights")  # another tab lets it go
         self.assertIsNone(self.preview.selected)
-        self.assertEqual(self.picked_rows(), [])
+        self.assertIsNone(p.selected)
+        self.assertIsNone(self.preview.blank)
+        self.assertFalse(p.picker.is_sensitive())
+        self.assertEqual(self.sent, [])
+
+    def test_reset_and_other_actions_change_only_the_selected_button(self):
         self.page.panel.select("buttons")
-        self.click("middle")
-        self.assertEqual(self.picked_rows(), ["Wheel click (mouse 3)"])
+        p = self.panel
+        self.click("back")
+        p.reset.emit("clicked")
+        self.assertEqual(self.sent[-1], ("buttons", {}))
+        self.click("forward")
+        p.show_page("other")
+        self.assertEqual(p.pages.get_visible_child_name(), "other")
+        p.other_caps["disabled"].emit("clicked")
+        self.assertEqual(self.sent[-1], ("buttons", {"back": "media:play-pause", "forward": "disabled"}))
+        p.other_caps["default"].emit("clicked")
+        self.assertEqual(self.sent[-1], ("buttons", {"back": "media:play-pause"}))
+        n = len(self.sent)
+        p.command.set_text("   ")
+        p.save.emit("clicked")
+        self.assertEqual(len(self.sent), n)
+        p.command.set_text("playerctl next")
+        p.save.emit("clicked")
+        self.assertEqual(self.sent[-1], ("buttons", {"back": "media:play-pause", "forward": "run:playerctl next"}))
+
+    def test_macros_can_be_given_to_the_selected_button(self):
+        self.page.panel.select("buttons")
+        p = self.panel
+        self.page.apply("button_macros", {"copy": {"steps": "ctrl+c", "mode": "once"}})
+        self.assertIn("copy", p.macro_caps)
+        self.assertFalse(p.macro_empty.get_visible())
+        self.assertTrue(p.macros_row.is_sensitive())
+        self.click("forward")
+        p.macro_caps["copy"].emit("clicked")
+        self.assertEqual(self.sent[-1], ("buttons", {"back": "media:play-pause", "forward": "macro:copy"}))
 
     def test_clicks_do_nothing_outside_the_buttons_tab(self):
         self.page.panel.select("lights")
         self.click("forward")
         self.assertIsNone(self.preview.selected)
-        self.assertEqual(self.picked_rows(), [])
+        self.assertIsNone(self.panel.selected)
 
     def test_read_only_session_picks_nothing(self):
         self.session.can_write = lambda c: False
@@ -250,7 +333,34 @@ class Page(unittest.TestCase):
         page.panel.select("buttons")
         self.assertEqual(page.mouse.pickable, set())
         self.assertEqual(page.mouse.states()["forward"], "inaccessible")
+        self.assertFalse(page.buttons_panel.picker.is_sensitive())
 
+
+
+@unittest.skipUnless(HAVE_GTK, "needs PyGObject with GTK 4, cairo support and a display")
+class HeadsetPage(unittest.TestCase):
+    """A headset has no picture to pick buttons on: its Buttons tab keeps a row with a dropdown per button."""
+
+    def setUp(self):
+        self.sent = []
+        self.session = types.SimpleNamespace(
+            controls=(buttons.button_control({164, 163}, buttons.DEVICE_ACTIONS, buttons.HEADSET), buttons.MACROS,
+                      buttons.LAST),
+            values={}, name="Cloud", variant="", support=Support.VERIFIED, kind=Kind.HEADSET, art=None,
+            can_write=lambda c: True, writable=True, online=True, driver_id="Cloud")
+        self.page = DevicePage(self.session, lambda _s, cid, v, live: self.sent.append((cid, v)),
+                               lambda: 20, lambda _s, _n: None)
+
+    def test_the_buttons_tab_keeps_the_dropdown_rows(self):
+        self.assertIsNone(self.page.mouse)
+        self.assertIsNone(self.page.buttons_panel)
+        row = self.page.rows["buttons"]
+        self.assertTrue(hasattr(row, "set_macros"))
+        self.assertNotIn("pick", vars(row))  # only Gtk.Widget.pick(x, y, flags) is left
+        dropdowns = [w for w in widgets(row) if isinstance(w, Gtk.DropDown)]
+        self.assertEqual(len(dropdowns), 2)
+        dropdowns[0].set_selected(1)  # play/pause comes first; 1: "Disabled"
+        self.assertEqual(self.sent, [("buttons", {"play_pause": "disabled"})])
 
 if __name__ == "__main__":
     unittest.main()

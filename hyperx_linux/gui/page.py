@@ -17,7 +17,7 @@ from .. import controls as C  # noqa: E402
 from ..drivers import Kind, Support  # noqa: E402
 from ..i18n import _, number  # noqa: E402
 from ..manager import Session  # noqa: E402
-from . import art, compat, keyboard, mouse, sensor  # noqa: E402
+from . import art, compat, keyboard, mouse, mouse_buttons, sensor  # noqa: E402
 from . import widgets as W  # noqa: E402
 from .panel import FeaturePanel  # noqa: E402
 from .trayicon import battery_icon_name  # noqa: E402
@@ -182,6 +182,7 @@ class DevicePage(Gtk.Box):
         ctx = Ctx(session, self.guard, self.sp, lambda cid, v, live: set_(session, cid, v, live),
                   self._register, self.panel, lambda name: on_preset(session, name))
         self.ctx = ctx
+        self.buttons_panel: mouse_buttons.ButtonsPanel | None = None  # the Buttons tab of a mouse with a picture
         for fid, title, icon, groups in features_of(controls):
             ctrls = [c for c in controls if c.group in groups and not isinstance(c, C.Battery)]
             extra = None
@@ -191,6 +192,8 @@ class DevicePage(Gtk.Box):
                 content = keyboard.keys_panel(ctx, ctrls, self.keyboard)
             elif fid == "sensor" and any(isinstance(c, C.DpiStages) for c in ctrls):
                 content = sensor.SensorPanel(ctx, ctrls)
+            elif fid == "buttons" and self.mouse is not None and any(isinstance(c, C.ButtonMap) for c in ctrls):
+                content = self.buttons_panel = mouse_buttons.ButtonsPanel(ctx, ctrls, self.mouse)
             else:
                 content = self._generic(groups, ctrls)
             self.panel.add_feature(fid, _(title), themed(icon, FALLBACK_ICON), content, extra)
@@ -289,7 +292,7 @@ class DevicePage(Gtk.Box):
 
     def _wire_mouse(self, preview: mouse.MousePreview) -> None:
         """The picture shows the mouse's colour and what its buttons do; on the Buttons tab a click on a
-        button's box opens its row."""
+        button's box picks it for the ButtonsPanel, which listens to the picture itself."""
         self._register("color", preview.set_color)
         self._register("brightness", preview.set_brightness)
         bmap = next((c for c in self.session.controls if isinstance(c, C.ButtonMap)), None)
@@ -299,9 +302,6 @@ class DevicePage(Gtk.Box):
         if self.ctx.can_write(bmap):
             preview.pickable = set(preview.names)
         self._register(bmap.id, preview.set_actions)
-        row = self.rows.get(bmap.id)
-        if row is not None and hasattr(row, "pick"):
-            preview.on_select.append(row.pick)
 
     def _art_preview(self) -> Gtk.Widget:
         s = self.session

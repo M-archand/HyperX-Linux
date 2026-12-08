@@ -315,3 +315,57 @@ def key_label(name: str) -> str:
         return "Keypad " + {"slash": "/", "asterisk": "*", "minus": "-", "plus": "+", "enter": "Enter",
                             "period": "."}.get(name[3:], name[3:])
     return name.upper() if len(name) == 1 or (name[0] == "f" and name[1:].isdigit()) else name
+
+
+# ----------------------------------------------------------------- keycaps
+# NGENUITY's keycap faces, where the upper-case key_label isn't what its picker shows
+KEYCAP_FACES: dict[str, str] = {
+    "esc": "ESC", "tab": "TAB", "capslock": "CAPS", "backspace": "BCK SPCE", "space": "SPACE", "enter": "ENTER",
+    "lctrl": "L-CTRL", "lshift": "L-SHIFT", "lalt": "L-ALT", "lsuper": "WIN",
+    "rctrl": "R-CTRL", "rshift": "R-SHIFT", "ralt": "R-ALT", "rsuper": "R-WIN",
+    "menu": "MENU", "printscreen": "PRNT SCRN", "scrolllock": "SCRLK", "pause": "PAUSE", "insert": "INS",
+    "delete": "DEL", "home": "HOME", "end": "END", "pageup": "PG UP", "pagedown": "PG DN",
+    "up": "↑", "down": "↓", "left": "←", "right": "→",
+    "numlock": "NUM LOCK", "kp-slash": "NUM /", "kp-asterisk": "NUM *", "kp-minus": "NUM -", "kp-plus": "NUM +",
+    "kp-enter": "NUM ENTER", **{f"kp-{d}": f"NUM {d}" for d in range(10)}, "kp-period": "NUM .",
+    "nonus-hash": "ISO #", "nonus-backslash": "ISO \\",
+    "media:volume-up": "VOL +", "media:volume-down": "VOL −", "media:mute": "MUTE", "media:play-pause": "PLAY",
+    "media:next": "NEXT", "media:previous": "PREV", "media:stop": "STOP", "media:mail": "MAIL",
+    "media:calculator": "CALC", "media:computer": "FILES", "media:browser": "WEB", "media:search": "SEARCH",
+    "media:back": "BACK", "media:forward": "FWD", "media:favorites": "FAV",
+    "mouse:left": "MOUSE L", "mouse:right": "MOUSE R", "mouse:middle": "MOUSE M", "mouse:back": "MOUSE 4",
+    "mouse:forward": "MOUSE 5", "mouse:wheel-up": "SCR UP", "mouse:wheel-down": "SCR DOWN",
+    "mouse:double-click": "DBL CLICK",
+}
+# the categories of the keycap picker: (id, title, action values), in NGENUITY's order
+KEYCAP_GROUPS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
+    ("alphanumeric", "Alphanumeric Keys", (
+        *(chr(ord("a") + i) for i in range(26)), *(str(d) for d in range(1, 10)), "0",
+        "minus", "equal", "lbracket", "rbracket", "backslash", "semicolon", "quote", "grave", "comma", "period",
+        "slash", "nonus-hash", "nonus-backslash")),
+    ("special", "Special Keys", (
+        "esc", "tab", "capslock", "backspace", "space", "enter",
+        "lctrl", "lshift", "lalt", "lsuper", "rctrl", "rshift", "ralt", "rsuper",
+        "menu", "printscreen", "scrolllock", "pause", "insert", "delete", "home", "end", "pageup", "pagedown",
+        "up", "down", "left", "right", *(f"f{n}" for n in range(1, 25)),
+        "numlock", "kp-slash", "kp-asterisk", "kp-minus", "kp-plus", "kp-enter",
+        *(f"kp-{d}" for d in range(1, 10)), "kp-0", "kp-period")),
+    ("media", "Media Keys", tuple(f"media:{k}" for k in (
+        "play-pause", "previous", "next", "stop", "volume-up", "volume-down", "mute", "mail", "calculator",
+        "computer", "browser", "search", "back", "forward", "favorites"))),
+    ("mouse", "Mouse Buttons", tuple(f"mouse:{k}" for k in MOUSE)),
+)
+
+
+def keycap_face(action: str) -> str:
+    """What a keycap of the picker shows: 'backspace' -> 'BCK SPCE', 'a' -> 'A', 'mouse:left' -> 'MOUSE L'."""
+    return KEYCAP_FACES.get(action) or key_label(action).upper()
+
+
+def keycap_name(action: str) -> str:
+    """A keycap's full name (its tooltip): 'media:mute' -> 'Mute', 'lbracket' -> '['."""
+    if action.startswith("media:"):
+        return MEDIA_LABELS[action[6:]]
+    if action.startswith("mouse:"):
+        return MOUSE_LABELS[action[6:]]
+    return key_label(action)

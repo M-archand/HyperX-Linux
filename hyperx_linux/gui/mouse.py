@@ -8,8 +8,9 @@ drawing rules are NGENUITY's KeysPreviewControl's:
   3 px shadow under a 1 px line, a dot of radius 3.5 over a shadow of 4.5;
 - a box is a rounded rectangle (radius 6) with a 1 px border and a translucent fill, its text centred.
 
-MousePreview is the widget: on the Buttons tab ("select" mode) a click on a box picks that button, and a
-remapped button's box shows its action. The LED areas follow the mouse's colour and brightness.
+MousePreview is the widget: on the Buttons tab ("select" mode) a click on a box picks that button and
+draws its box empty until a new action is chosen for it; a remapped button's box shows its action. The
+LED areas follow the mouse's colour and brightness.
 """
 from __future__ import annotations
 
@@ -224,7 +225,8 @@ def assigned_text(action: str) -> str:
 
 class MousePreview(Gtk.Widget):
     """The mouse and its labelled buttons. Modes: "view" (boxes only show), "select" (a click on a box
-    of `pickable` picks it; on_select gets the button id, or None when a click lets it go)."""
+    of `pickable` picks it and empties its box until fill(); on_select gets the button id, or None when a
+    click lets it go)."""
 
     def __init__(self, a: C.DeviceArt, natural_width: int = 760, max_height: int = 430):
         super().__init__(hexpand=True, focusable=False, has_tooltip=True)
@@ -235,6 +237,7 @@ class MousePreview(Gtk.Widget):
         self.names: dict[str, str] = {}  # button id -> what the app calls it, for the tooltips
         self.actions: dict[str, str] = {}  # ButtonMap value
         self.selected: str | None = None
+        self.blank: str | None = None  # the selected button, its box drawn empty while it waits for an action
         self.hover: str | None = None
         self.color: tuple[int, int, int] | None = None
         self.brightness: int | None = None
@@ -260,10 +263,16 @@ class MousePreview(Gtk.Widget):
         if button is not None and (self.mode != "select" or button not in self.pickable):
             return
         self.selected = button
+        self.blank = button
         self.queue_draw()
         if notify:
             for fn in self.on_select:
                 fn(button)
+
+    def fill(self) -> None:
+        """A new action was chosen for the selected button: its box shows what the button does again."""
+        self.blank = None
+        self.queue_draw()
 
     def set_actions(self, value) -> None:
         self.actions = dict(value or {})
@@ -289,6 +298,8 @@ class MousePreview(Gtk.Widget):
     def texts(self) -> dict[str, str]:
         out = {lb.button: _(lb.text) for lb in self.art.labels}
         out.update({b: assigned_text(a) for b, a in self.actions.items() if b in out})
+        if self.blank in out:
+            out[self.blank] = ""
         return out
 
     def states(self) -> dict[str, str]:

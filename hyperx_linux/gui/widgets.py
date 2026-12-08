@@ -406,8 +406,9 @@ def key_colors(c: C.KeyColors, _guard: Guard, set_: Setter, _sp):
 
 
 def button_map(c: C.ButtonMap, guard: Guard, set_: Setter, _sp):
-    """One row per button with what it should do; "Run a command…" opens a field for the command.
-    row.pick(button) shows one button's row, as when its box on the mouse's picture is clicked."""
+    """One row per button with what it should do; "Run a command…" opens a field for the command. Used where
+    the device has no picture to pick buttons on (headsets); a mouse with one gets
+    gui/mouse_buttons.ButtonsPanel."""
     current: dict[str, str] = {}
     row = Adw.ExpanderRow(title=_(c.title), subtitle=_(c.subtitle), expanded=True)
     RUN = "run:"
@@ -418,7 +419,6 @@ def button_map(c: C.ButtonMap, guard: Guard, set_: Setter, _sp):
                 + [(v, _(label)) for v, label in c.device_actions] + [(RUN, _("Run a command…"))] + rest)
     choices = make_choices([])
     entries: dict[str, tuple[Gtk.DropDown, Gtk.StringList, Adw.ActionRow, Gtk.Entry]] = {}
-    button_rows: dict[str, Adw.ActionRow] = {}
 
     def send(button, action):
         new = {k: v for k, v in current.items() if k != button}
@@ -432,7 +432,6 @@ def button_map(c: C.ButtonMap, guard: Guard, set_: Setter, _sp):
         r = Adw.ActionRow(title=_(label))
         r.add_suffix(dd)
         row.add_row(r)
-        button_rows[button] = r
         cmd_row = Adw.ActionRow(title=_("Command"), visible=False)
         cmd = Gtk.Entry(placeholder_text="playerctl next", hexpand=True, valign=Gtk.Align.CENTER)
         save = Gtk.Button(label=_("Save"), valign=Gtk.Align.CENTER, css_classes=["suggested-action"])
@@ -472,17 +471,6 @@ def button_map(c: C.ButtonMap, guard: Guard, set_: Setter, _sp):
         n = len(current)
         row.set_subtitle(_(c.subtitle) if not n else _("{} remapped").format(n))
 
-    def pick(button: str | None):
-        """Mark the button's row and open its choices; None: no row marked."""
-        for b, r in button_rows.items():
-            (r.add_css_class if b == button else r.remove_css_class)("hx-picked")
-        if button not in entries:
-            return
-        row.set_expanded(True)
-        dd = entries[button][0]
-        dd.grab_focus()  # scrolls the row into view
-        dd.activate()  # opens the list (GTK 4.18+; older ones only focus it)
-
     def set_macros(names):
         nonlocal choices
         choices = make_choices(names)
@@ -496,7 +484,6 @@ def button_map(c: C.ButtonMap, guard: Guard, set_: Setter, _sp):
         current.update(v or {})
         show()
     row.set_macros = set_macros
-    row.pick = pick
     show()
     return row, update
 

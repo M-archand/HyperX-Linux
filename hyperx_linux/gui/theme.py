@@ -108,7 +108,6 @@ window.hx-window {{
 .hx-section list, .hx-section list > row {{ background: transparent; border: none; box-shadow: none; }}
 .hx-section list > row {{ border-radius: 4px; padding: 0; }}
 .hx-section list > row:hover {{ background-color: rgba(255, 255, 255, 0.05); }}
-.hx-section list row.hx-picked {{ background-color: alpha(@accent_bg_color, 0.16); }}
 .hx-section list > row:not(:last-child) {{ border-bottom: 1px solid rgba(255, 255, 255, 0.06); }}
 .hx-feature-tab {{ color: #999999; background: transparent; padding: 4px; min-width: 0; min-height: 0; }}
 .hx-feature-tab:hover {{ color: #efefef; background: transparent; }}
@@ -126,6 +125,12 @@ button.hx-keycap {{ min-width: 46px; min-height: 46px; padding: 0 6px; border-ra
                    border: 1px solid rgba(255, 255, 255, 0.40); font-size: 12px; color: #f9f9f8; }}
 button.hx-keycap:hover {{ background: #4c4c4c; }}
 button.hx-keycap.hx-current {{ border-color: @accent_bg_color; box-shadow: 0 0 0 1px @accent_bg_color; }}
+button.hx-keycap label.hx-keycap-face {{ font-size: 11px; }}
+.hx-keycap image {{ color: #f9f9f8; }}
+/* the keycap picker's categories: a flat row with an icon, the title and a chevron */
+button.hx-category {{ background: transparent; border-radius: 4px; min-height: 32px; padding: 0 8px;
+                     color: rgba(255, 255, 255, 0.85); font-weight: normal; }}
+button.hx-category:hover {{ background-color: rgba(255, 255, 255, 0.05); }}
 
 /* home: device cards */
 .hx-card {{ border-radius: 8px; background-color: rgba(0, 0, 0, 0.20); border-color: rgba(255, 255, 255, 0.20);
