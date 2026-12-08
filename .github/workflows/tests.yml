@@ -48,10 +48,14 @@ jobs:
           IMAGE: ${{ matrix.image }}
           PREP: ${{ matrix.prep }}
         run: |
-          docker run --rm -e PREP -v "$PWD:/src:ro" "$IMAGE" sh -c '
-            set -e
-            eval "${PREP:-:}"
-            sh /src/install.sh --no-autostart
-            python3 -c "import gi, cairo; gi.require_version(\"Gtk\", \"4.0\"); gi.require_version(\"Adw\", \"1\"); from gi.repository import Gtk, Adw; gi.require_foreign(\"cairo\")"
-            /root/.local/bin/hyperx-linux --version
-            /root/.local/bin/hyperx-linux udev-rules > /dev/null'
+          try_install() {
+            docker run --rm -e PREP -v "$PWD:/src:ro" "$IMAGE" sh -c '
+              set -e
+              eval "${PREP:-:}"
+              sh /src/install.sh --no-autostart
+              python3 -c "import gi, cairo; gi.require_version(\"Gtk\", \"4.0\"); gi.require_version(\"Adw\", \"1\"); from gi.repository import Gtk, Adw; gi.require_foreign(\"cairo\")"
+              /root/.local/bin/hyperx-linux --version
+              /root/.local/bin/hyperx-linux udev-rules > /dev/null'
+          }
+          # one retry in a fresh container, for mirror or registry outages; a second failure fails the job
+          try_install || { echo "::warning::install on $IMAGE failed, retrying once in 30 s"; sleep 30; try_install; }
