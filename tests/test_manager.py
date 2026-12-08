@@ -1,3 +1,5 @@
+import contextlib
+import io
 import os
 import queue
 import tempfile
@@ -141,7 +143,25 @@ class SessionErrorTests(SessionTestCase):
         self.assertEqual(self.shown(), ["device busy"])
 
 
+    def test_a_bug_is_reported_once_with_its_type(self):
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            for _ in range(3):
+                self.assertFalse(self.s._safe(lambda: tuple(int(c) for c in 5), "poll"))
+        self.assertEqual(self.shown(), ["TypeError: 'int' object is not iterable"])
+        self.assertEqual(err.getvalue().count("Traceback"), 1)
+
+
 class SessionWorkerTests(SessionTestCase):
+    def test_worker_survives_a_bug(self):
+        s = self.session(IdleDevice)
+        ran = []
+        s.submit(lambda: tuple(int(c) for c in 5))  # e.g. a malformed saved colour reaching apply()
+        s.submit(lambda: ran.append(True))
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.run_for(s, 0.2)
+        self.assertEqual(ran, [True])
+        self.assertIn("TypeError: 'int' object is not iterable", self.shown())
+
     def test_keepalive_keeps_its_rate(self):
         s = self.session(StreamingDriver)
         self.run_for(s, 0.4)

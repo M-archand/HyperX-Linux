@@ -18,6 +18,7 @@ from .hid import HidError, Node, NodeInfo, enumerate_nodes
 
 SCAN_SECONDS = 2.0
 KEEPALIVE_RETRY_MAX = 2.0  # seconds between keep-alives while the device keeps refusing them
+EXPECTED_ERRORS = (HidError, OSError, ValueError, KeyError, IndexError)  # the device or a value said no; else a bug
 
 
 class Session:
@@ -156,12 +157,16 @@ class Session:
 
     def _safe(self, fn: Callable[[], None], task: str | None = None) -> bool:
         """Run fn and report a failure as an "error" event. A repeating task (poll, keepalive) reports
-        each error once, until that task succeeds or fails differently: no toast per keep-alive frame."""
+        each error once, until that task succeeds or fails differently: no toast per keep-alive frame.
+        A bug (any other exception) is reported too, with its type, so the worker keeps going."""
         try:
             fn()
-        except (HidError, OSError, ValueError, KeyError, IndexError) as e:
-            self.error = str(e)
+        except Exception as e:
+            expected = isinstance(e, EXPECTED_ERRORS)
+            self.error = str(e) if expected else f"{type(e).__name__}: {e}"
             if task is None or self._failing.get(task) != self.error:
+                if not expected:
+                    traceback.print_exc()
                 self.manager._emit(self, "error", self.error)
             if task is not None:
                 self._failing[task] = self.error
