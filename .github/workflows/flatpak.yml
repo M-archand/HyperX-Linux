@@ -10,7 +10,7 @@ jobs:
     runs-on: ubuntu-latest
     container:
       image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-50
-      options: --privileged
+      options: --privileged -v /var/lib/flatpak
     permissions:
       contents: write   # attach the bundle to the release on tags
     steps:
