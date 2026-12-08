@@ -138,7 +138,6 @@ class DevicePage(Gtk.Box):
         self.guard = W.Guard()
         self.sp = W.ScrollPassthrough()
         self.updaters: dict[str, Callable[[object], None]] = {}
-        drv = session.driver
         controls = session.controls
         self.rows: dict[str, Gtk.Widget] = {}
 
@@ -153,7 +152,7 @@ class DevicePage(Gtk.Box):
         chip = self._support_chip()
         if chip:
             top.append(chip)
-        top.append(Gtk.Label(label=drv.name, css_classes=["hx-device-name"], hexpand=True, xalign=0.5,
+        top.append(Gtk.Label(label=session.name, css_classes=["hx-device-name"], hexpand=True, xalign=0.5,
                              ellipsize=3))
         self.append(top)
 
@@ -164,7 +163,7 @@ class DevicePage(Gtk.Box):
         colors = next((c for c in controls if isinstance(c, C.KeyColors)), None)
         remap = next((c for c in controls if isinstance(c, C.KeyRemap) and c.layouts), None)
         if colors or remap:
-            self.keyboard = keyboard.KeyboardPreview((colors or remap).layouts, lambda: getattr(drv, "preview", None))
+            self.keyboard = keyboard.KeyboardPreview((colors or remap).layouts, lambda: session.preview)
             self.preview_stack.add_named(self.keyboard, "main")
         else:
             self.preview_stack.add_named(self._art_preview(), "main")
@@ -204,11 +203,11 @@ class DevicePage(Gtk.Box):
             self.panel.select(self.panel.features[0])
         self._wire()
 
-        if any(isinstance(c, C.Battery) for c in drv.controls):
+        if any(isinstance(c, C.Battery) for c in controls):
             self.updaters["battery"] = self._update_battery
         for cid, value in list(session.values.items()):
             self.apply(cid, value)
-        self.apply("online", drv.online)
+        self.apply("online", session.online)
 
     # ----------------------------------------------------------- building
     def _register(self, cid: str, update: Callable) -> None:
@@ -253,13 +252,13 @@ class DevicePage(Gtk.Box):
         return row
 
     def _info_rows(self, ctrls) -> list[Gtk.Widget]:
-        s, drv = self.session, self.session.driver
+        s = self.session
         rows = [self.ctx.build(c) for c in ctrls]
         support = {Support.VERIFIED: _("Tested on real hardware"),
                    Support.COMMUNITY: _("Confirmed by the community, not tested by the maintainers"),
-                   Support.EXPERIMENTAL: _("Experimental: not confirmed on real hardware")}[drv.support]
+                   Support.EXPERIMENTAL: _("Experimental: not confirmed on real hardware")}[s.support]
         for title, value in (
-            ("Model", f"{drv.name}" + (f" · {drv.variant(s.info)}" if drv.variant(s.info) else "")),
+            ("Model", s.name + (f" · {s.variant}" if s.variant else "")),
             ("USB", f"{s.info.usb_id} · {s.info.path}" + (f" · if {s.info.interface}" if s.info.interface is not None else "")),
             ("Firmware", f"{s.info.bcd_device >> 8:x}.{s.info.bcd_device & 0xFF:02x}" if s.info.bcd_device else "—"),
             ("Driver", support),
@@ -277,9 +276,9 @@ class DevicePage(Gtk.Box):
             self._register("layout", self.keyboard.set_layout)
 
     def _art_preview(self) -> Gtk.Widget:
-        drv = self.session.driver
+        s = self.session
         box = Gtk.Box(spacing=40, halign=Gtk.Align.CENTER, valign=Gtk.Align.START, margin_top=4)
-        box.append(art.widget(drv.kind.value, themed(KIND_ICONS[drv.kind], FALLBACK_ICON), 230, 200))
+        box.append(art.widget(s.kind.value, themed(KIND_ICONS[s.kind], FALLBACK_ICON), 230, 200))
         info = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, valign=Gtk.Align.CENTER)
         self.big = Gtk.Label(label="", xalign=0, css_classes=["hx-big"])
         self.big_detail = Gtk.Label(label="", xalign=0, css_classes=["hx-dim"])
@@ -289,9 +288,9 @@ class DevicePage(Gtk.Box):
             self.big_bar.remove_offset_value(name)
         for w in (self.big, self.big_detail, self.big_bar):
             info.append(w)
-        if not any(isinstance(c, C.Battery) for c in drv.controls):
+        if not any(isinstance(c, C.Battery) for c in s.controls):
             self.big.set_label("")
-            self.big_detail.set_label(drv.variant(self.session.info))
+            self.big_detail.set_label(s.variant)
         box.append(info)
         return box
 
@@ -305,7 +304,7 @@ class DevicePage(Gtk.Box):
         return box
 
     def _support_chip(self) -> Gtk.Widget | None:
-        support = self.session.driver.support
+        support = self.session.support
         if support == Support.VERIFIED:
             return None
         if support == Support.COMMUNITY:
@@ -326,7 +325,7 @@ class DevicePage(Gtk.Box):
     def _update_battery(self, b: C.BatteryValue | None) -> None:
         if b is None:
             return
-        online = self.session.driver.online
+        online = self.session.online
         text = f"{b.level}%" if b.level is not None else "—"
         self.battery_chip.set_visible(True)
         self.battery_label.set_label(text)
@@ -344,7 +343,7 @@ class DevicePage(Gtk.Box):
             self.preview_stack.set_visible_child_name("main" if value else ("offline" if value is False else "loading"))
             self.panel.set_sensitive(bool(value))
             if value is not None:
-                self._update_battery(self.session.driver.values.get("battery"))
+                self._update_battery(self.session.values.get("battery"))
             return
         update = self.updaters.get(key)
         if update:

@@ -183,7 +183,7 @@ class Window(Adw.ApplicationWindow):
             s = page.session
             battery = Gtk.Label(css_classes=["hx-dim", "caption"])
             self._battery_labels[key] = battery
-            r = _row(themed(KIND_ICONS[s.driver.kind], FALLBACK_ICON), s.name, self.sidebar, suffix=battery)
+            r = _row(themed(KIND_ICONS[s.kind], FALLBACK_ICON), s.name, self.sidebar, suffix=battery)
             r.key = ("device", key)
             self.tree.append(r)
             if key == self._selected and key not in self._expanded:
@@ -334,9 +334,8 @@ class Window(Adw.ApplicationWindow):
         label = self._battery_labels.get(session.key)
         if label is None:
             return
-        drv = session.driver
-        b = drv.values.get("battery")
-        if drv.online is False:
+        b = session.values.get("battery")
+        if session.online is False:
             label.set_label("—")
         elif isinstance(b, C.BatteryValue) and b.level is not None:
             label.set_label(f"{b.level}%" + (" ⚡" if b.charging else ""))
@@ -362,7 +361,7 @@ class Window(Adw.ApplicationWindow):
             page.apply(key, value)
         if key in ("battery", "online"):
             self.update_row(session)
-            self.home.update_battery(session.key, session.driver.values.get("battery"))
+            self.home.update_battery(session.key, session.values.get("battery"))
 
 
 __all__ = ["Window", "battery_icon"]

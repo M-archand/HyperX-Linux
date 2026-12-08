@@ -189,25 +189,25 @@ class App(Adw.Application):
         lines, items = [], []
         main_battery = None
         for s in sessions:
-            drv = s.driver
-            b = drv.values.get("battery")
-            if drv.online is False:
+            values = s.values
+            b = values.get("battery")
+            if s.online is False:
                 text = _("Device off or out of range")
             elif isinstance(b, C.BatteryValue) and b.level is not None:
                 text = _("Battery {level}%", level=b.level) + (f" ({_('charging')})" if b.charging else "")
                 if main_battery is None:
-                    main_battery = (b, drv.online)
+                    main_battery = (b, s.online)
             else:
                 text = _("Connected")
-            if drv.values.get("mic_mute"):
+            if values.get("mic_mute"):
                 text += f" · {_('mic muted')}"
             lines.append(f"{s.name}: {text}")
             items.append(MenuItem(label=f"{s.name}: {text}", enabled=False, key=f"status:{s.key}"))
-            if any(c.id == "mic_mute" for c in drv.controls) and drv.online and s.writable:
-                items.append(MenuItem(label=_("Mute microphone"), checked=bool(drv.values.get("mic_mute")),
+            if any(c.id == "mic_mute" for c in s.controls) and s.online and s.writable:
+                items.append(MenuItem(label=_("Mute microphone"), checked=bool(values.get("mic_mute")),
                                       key=f"mic:{s.key}",
                                       action=lambda s=s: self.set_control(s, "mic_mute",
-                                                                         not s.driver.values.get("mic_mute"), False)))
+                                                                         not s.values.get("mic_mute"), False)))
         icon = battery_icon(*main_battery) if main_battery else "audio-headset-symbolic"
         pixmaps = None
         if main_battery:

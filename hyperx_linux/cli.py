@@ -322,7 +322,7 @@ def cmd_listen(a) -> int:
     def show(key, value):
         text = fmt(controls[key], value) if key in controls else str(value)
         print(f"{time.strftime('%H:%M:%S')} {key}: {text}", flush=True)
-    d._notify = show
+    d.set_notifier(show)
     print(f"listening to {d.name} (Ctrl+C to stop)…")
     try:
         while not dev.node.closed:

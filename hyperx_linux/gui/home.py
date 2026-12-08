@@ -52,7 +52,6 @@ class HomePage(Gtk.ScrolledWindow):
             self.flow.append(box)
 
     def _card(self, s) -> Gtk.Widget:
-        drv = s.driver
         card = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, css_classes=["hx-card"],
                        width_request=260, height_request=296)
         top = Gtk.Box(spacing=6)
@@ -63,17 +62,17 @@ class HomePage(Gtk.ScrolledWindow):
         if colors is not None:  # the keyboard itself, with its live light
             canvas = KeyboardCanvas(natural_width=228)
             canvas.set_keys(colors.layouts[0][1])
-            canvas.set_live(lambda d=drv: getattr(d, "preview", None))
+            canvas.set_live(lambda s=s: s.preview)
             canvas.set_vexpand(True)
             canvas.set_valign(Gtk.Align.CENTER)
             card.append(canvas)
         else:
-            card.append(art.widget(drv.kind.value, themed(KIND_ICONS[drv.kind], FALLBACK_ICON), 180, 150,
+            card.append(art.widget(s.kind.value, themed(KIND_ICONS[s.kind], FALLBACK_ICON), 180, 150,
                                    vexpand=True))
-        card.append(Gtk.Label(label=drv.name.replace("HyperX ", "").upper(), css_classes=["hx-card-name"],
+        card.append(Gtk.Label(label=s.name.replace("HyperX ", "").upper(), css_classes=["hx-card-name"],
                               wrap=True, justify=Gtk.Justification.CENTER, max_width_chars=CHARS))
-        card.append(Gtk.Label(label=f"{_(KIND_NAMES.get(drv.kind.value, 'HyperX device'))} · "
-                                    f"{_(SUPPORT[drv.support])}", css_classes=["hx-card-sub"], wrap=True,
+        card.append(Gtk.Label(label=f"{_(KIND_NAMES.get(s.kind.value, 'HyperX device'))} · "
+                                    f"{_(SUPPORT[s.support])}", css_classes=["hx-card-sub"], wrap=True,
                               justify=Gtk.Justification.CENTER, max_width_chars=CHARS))
         shortcuts = Gtk.Box(spacing=4, halign=Gtk.Align.CENTER)
         for fid, title, icon, _groups in features_of(s.controls):
@@ -91,7 +90,7 @@ class HomePage(Gtk.ScrolledWindow):
                 battery.set_label(f"{b.level}%" + (" ⚡" if b.charging else ""))
                 battery.set_visible(True)
         self.batteries[s.key] = show_battery
-        show_battery(drv.values.get("battery"))
+        show_battery(s.values.get("battery"))
         return card
 
     def _plain_card(self, key, title, subtitle, icon) -> Gtk.Widget:

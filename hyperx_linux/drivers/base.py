@@ -72,6 +72,10 @@ class Driver:
             self.values[control_id] = value
             self._notify(control_id, value)
 
+    def set_notifier(self, notify: Callable[[str, object], None]) -> None:
+        """Send later value changes to notify instead."""
+        self._notify = notify
+
     def set_online(self, online: bool) -> None:
         if self.online != online:
             self.online = online

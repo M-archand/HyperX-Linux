@@ -61,8 +61,30 @@ class Session:
         return self.driver.driver_id()
 
     @property
+    def kind(self) -> Kind:
+        return self.driver.kind
+
+    @property
+    def support(self) -> Support:
+        return self.driver.support
+
+    @property
+    def variant(self) -> str:
+        return self.driver.variant(self.info)
+
+    @property
+    def online(self) -> bool | None:
+        """False while a wireless device is off or out of range, None until known."""
+        return self.driver.online
+
+    @property
+    def preview(self) -> dict[str, tuple[int, int, int]] | None:
+        """The colours a keyboard last sent, for the app to draw."""
+        return getattr(self.driver, "preview", None)
+
+    @property
     def writable(self) -> bool:
-        return self.driver.support != Support.EXPERIMENTAL or bool(self.manager.config["allow_experimental"])
+        return self.support != Support.EXPERIMENTAL or bool(self.manager.config["allow_experimental"])
 
     @property
     def _engines(self) -> list:
@@ -316,4 +338,4 @@ class Manager:
 
     def list(self) -> list[Session]:
         with self._lock:
-            return sorted(self.sessions.values(), key=lambda s: (s.driver.kind.value, s.name))
+            return sorted(self.sessions.values(), key=lambda s: (s.kind.value, s.name))
