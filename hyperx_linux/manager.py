@@ -32,27 +32,42 @@ class Session:
         self.key = info.usb_path or info.path
         self.error: str | None = None
         self._failing: dict[str, str] = {}  # repeating task (poll, keepalive) -> its error, reported once
-        self.node = Node(info)
-        self.driver = driver_cls(self.node, self._on_driver_change)
-        self.node.listeners.append(self.driver.handle_input)
-        self.node.on_close = self._on_close
         self._jobs: queue.Queue = queue.Queue()
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, name=f"session-{info.path}", daemon=True)
-        self._online_seen = self.driver.online
-        self.audio: audio.AudioEngine | None = None  # spatial audio, software EQ, voice processing
-        if self.driver.kind == Kind.HEADSET and audio.available():
-            hardware_eq = any(isinstance(c, Equalizer) for c in self.driver.controls)
-            self.audio = audio.AudioEngine(info.vid, info.pid, self.driver.name, self._on_driver_change, hardware_eq)
-        self.buttons: buttons.ButtonMapper | None = None  # other actions for the headset's buttons
-        if self.driver.kind == Kind.HEADSET:
-            toggles = {"mic-mute": "mic_mute", "sidetone": "sidetone"}
-            actions = tuple((v, label) for v, label in buttons.DEVICE_ACTIONS
-                            if (v == "spatial" and self.audio) or (v in toggles and self.driver.has(toggles[v])
-                                                                   and self.driver.control(toggles[v]).writable))
-            self.buttons = buttons.ButtonMapper.for_node(info.path, self._on_driver_change, self._device_action,
-                                                         actions)
         self._audio_restored = False
+        self.audio: audio.AudioEngine | None = None  # spatial audio, software EQ, voice processing
+        self.buttons: buttons.ButtonMapper | None = None  # other actions for the headset's buttons
+        self.node = Node(info)
+        driver = None
+        try:
+            self.driver = driver = driver_cls(self.node, self._on_driver_change)
+            self.node.listeners.append(self.driver.handle_input)
+            self.node.on_close = self._on_close
+            self._online_seen = self.driver.online
+            if self.driver.kind == Kind.HEADSET and audio.available():
+                hardware_eq = any(isinstance(c, Equalizer) for c in self.driver.controls)
+                self.audio = audio.AudioEngine(info.vid, info.pid, self.driver.name, self._on_driver_change,
+                                               hardware_eq)
+            if self.driver.kind == Kind.HEADSET:
+                toggles = {"mic-mute": "mic_mute", "sidetone": "sidetone"}
+                actions = tuple((v, label) for v, label in buttons.DEVICE_ACTIONS
+                                if (v == "spatial" and self.audio) or (v in toggles and self.driver.has(toggles[v])
+                                                                       and self.driver.control(toggles[v]).writable))
+                self.buttons = buttons.ButtonMapper.for_node(info.path, self._on_driver_change, self._device_action,
+                                                             actions)
+        except BaseException:
+            self._discard(driver)
+            raise
+
+    def _discard(self, driver: Driver | None) -> None:
+        """Release what a constructor that failed half-way opened: the scan retries every SCAN_SECONDS,
+        and each try would leak the nodes (a keyboard's driver opens a second one) and engines again."""
+        for close in [e.stop for e in self._engines] + ([driver.close] if driver else []) + [self.node.close]:
+            try:
+                close()
+            except Exception:
+                log.exception("%s: cleanup after a failed start", self.info.path)
 
     # --------------------------------------------------------------- helpers
     @property

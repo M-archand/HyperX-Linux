@@ -15,6 +15,9 @@ class FakeNode:
         self.lock = threading.Lock()
         self.feature_reply: Callable[[int, int], bytes] = lambda rid, n: bytes([rid]) + bytes(n - 1)
 
+    def close(self) -> None:
+        self.closed = True
+
     def write(self, report: bytes) -> None:
         self.written.append(bytes(report))
 

@@ -156,6 +156,58 @@ class SessionErrorTests(SessionTestCase):
                          [("WARNING", "Streaming keyboard: device busy", None)])
 
 
+class BrokenDriver(StreamingDriver):
+    def __init__(self, node, notify):
+        super().__init__(node, notify)
+        raise TypeError("bad descriptor")
+
+
+class HeadsetDriver(StreamingDriver):
+    kind = Kind.HEADSET
+    closed = 0
+
+    def close(self) -> None:
+        HeadsetDriver.closed += 1
+
+
+class SessionStartFailureTests(SessionTestCase):
+    def make(self, driver_cls):
+        nodes = []
+        info = types.SimpleNamespace(path="/dev/hidraw99", usb_path="1-1", vid=0x0951, pid=0x0001)
+        with mock.patch.object(manager, "Node", lambda info: nodes.append(FakeNode()) or nodes[-1]):
+            with self.assertRaises(Exception) as caught:
+                manager.Session(self.manager, info, driver_cls)
+        return nodes[0], caught.exception
+
+    def test_node_is_closed_when_the_driver_fails(self):
+        node, error = self.make(BrokenDriver)
+        self.assertIsInstance(error, TypeError)
+        self.assertTrue(node.closed)
+
+    def test_engines_driver_and_node_are_closed_when_an_engine_fails(self):
+        engine = mock.Mock(controls=())
+        HeadsetDriver.closed = 0
+        with mock.patch.object(manager.audio, "available", lambda: True), \
+                mock.patch.object(manager.audio, "AudioEngine", lambda *a: engine), \
+                mock.patch.object(manager.buttons.ButtonMapper, "for_node", side_effect=OSError("no evdev")):
+            node, error = self.make(HeadsetDriver)
+        self.assertIsInstance(error, OSError)
+        engine.stop.assert_called_once()
+        self.assertEqual(HeadsetDriver.closed, 1)
+        self.assertTrue(node.closed)
+
+    def test_a_failing_cleanup_does_not_hide_the_error(self):
+        engine = mock.Mock(controls=())
+        engine.stop.side_effect = RuntimeError("stuck")
+        with mock.patch.object(manager.audio, "available", lambda: True), \
+                mock.patch.object(manager.audio, "AudioEngine", lambda *a: engine), \
+                mock.patch.object(manager.buttons.ButtonMapper, "for_node", side_effect=OSError("no evdev")), \
+                self.assertLogs(manager.log):
+            node, error = self.make(HeadsetDriver)
+        self.assertIsInstance(error, OSError)
+        self.assertTrue(node.closed)
+
+
 class SessionWorkerTests(SessionTestCase):
     def test_worker_survives_a_bug(self):
         s = self.session(IdleDevice)
