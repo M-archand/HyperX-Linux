@@ -112,7 +112,9 @@ def range_(c: C.Range, guard: Guard, set_: Setter, sp: ScrollPassthrough):
     scale = Gtk.Scale.new_with_range(Gtk.Orientation.HORIZONTAL, c.min, c.max, c.step)
     scale.set_hexpand(True)
     scale.set_draw_value(False)
-    scale.set_digits(0 if float(c.step).is_integer() else 1)
+    digits = 0 if float(c.step).is_integer() else 1
+    scale.set_digits(digits)
+    scale.set_round_digits(digits)  # set_digits rounds drags only while draw_value is on
     if c.min < 0 < c.max:
         scale.add_mark(0, Gtk.PositionType.BOTTOM, None)
     sp.attach(scale)
@@ -121,7 +123,7 @@ def range_(c: C.Range, guard: Guard, set_: Setter, sp: ScrollPassthrough):
     send = debounce(lambda v: set_(c.id, v, False))
 
     def changed(s):
-        value.set_label(f"{s.get_value():g}{unit}")
+        value.set_label(f"{round(s.get_value(), digits):g}{unit}")
         if not guard.active:
             send(int(round(s.get_value())) if float(c.step).is_integer() else s.get_value())
     scale.connect("value-changed", changed)
@@ -129,7 +131,7 @@ def range_(c: C.Range, guard: Guard, set_: Setter, sp: ScrollPassthrough):
     def update(v):
         if v is not None:
             scale.set_value(v)
-            value.set_label(f"{float(v):g}{unit}")
+            value.set_label(f"{round(float(v), digits):g}{unit}")
     return row, update
 
 
