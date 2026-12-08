@@ -1,7 +1,8 @@
-"""Headset buttons given other actions (buttons.py), without real input devices."""
+"""Headset and mouse buttons given other actions (buttons.py), without real input devices."""
 import os
 import tempfile
 import threading
+import time
 import unittest
 from unittest import mock
 
@@ -11,7 +12,7 @@ from hyperx_linux import keymap, uinput
 
 class FakeVirtual:
     def __init__(self, *_a):
-        self.keys, self.actions, self.played = [], [], []
+        self.keys, self.actions, self.played, self.forwarded = [], [], [], []
 
     def key(self, code, down):
         self.keys.append((code, down))
@@ -19,8 +20,11 @@ class FakeVirtual:
     def action(self, a):
         self.actions.append(a)
 
-    def play(self, events):
+    def play(self, events, stop=None):
         self.played.append(events)
+
+    def forward(self, events):
+        self.forwarded.append(events)
 
     def close(self):
         pass
@@ -126,6 +130,212 @@ class Buttons(unittest.TestCase):
                 os.write(writer, uinput.EVENT.pack(0, 0, B.EV_KEY, 165, 1) + uinput.EVENT.pack(0, 0, 0, 0, 0))
                 self.assertTrue(done.wait(2))
                 self.assertEqual(calls, [("device", "sidetone")])
+                m.apply("buttons", {})
+                self.assertIsNone(m._fd)
+                os.close(writer)
+
+
+# ------------------------------------------------------------------ mice
+BTN_LEFT, BTN_RIGHT, BTN_MIDDLE, BTN_SIDE, BTN_EXTRA = 0x110, 0x111, 0x112, 0x113, 0x114
+EV_MSC, MSC_SCAN = 0x04, 0x04
+MOUSE_KEYS = "ff0000 0 0 0 0"  # BTN_LEFT … BTN_TASK, as a mouse's capabilities/key reads
+MOUSE_REL = "1943"  # X, Y, HWHEEL, WHEEL, WHEEL_HI_RES, HWHEEL_HI_RES
+KEYBOARD_KEYS = "1000000000007 ff9f207ac14057ff febeffdfffefffff fffffffffffffffe"
+CONSUMER_KEYS = "1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 3800000000 e000000000000 0"
+
+
+def ev(type_, code, value):
+    return uinput.EVENT.pack(0, 0, type_, code, value)
+
+
+SYN = ev(uinput.EV_SYN, uinput.SYN_REPORT, 0)
+
+
+def mouse_mapper():
+    done = threading.Event()
+    calls = []
+
+    def run(cmd):
+        calls.append(("run", cmd))
+        done.set()
+    m = B.ButtonMapper("/nonexistent", set(B.MOUSE_BUTTONS), lambda k, v: None, lambda name: None, (),
+                       run_command=run, profile=B.MOUSE)
+    virtual = FakeVirtual()
+    m._virtual, m._grabbed = virtual, True
+    return m, virtual, calls, done
+
+
+def wait_for(condition, timeout=2.0):
+    deadline = time.monotonic() + timeout
+    while not condition():
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.01)
+    return True
+
+
+class MouseNode(unittest.TestCase):
+    def test_capability_bitmaps(self):
+        self.assertEqual(B.mouse_buttons(MOUSE_KEYS, MOUSE_REL), {BTN_RIGHT, BTN_MIDDLE, BTN_SIDE, BTN_EXTRA})
+        self.assertEqual(B.mouse_buttons("30000 0 0 0 0", "3"), {BTN_RIGHT})  # two buttons only
+        # the Dart receiver's other nodes: a keyboard, and consumer control with a horizontal wheel (AC Pan)
+        self.assertEqual(B.mouse_buttons(KEYBOARD_KEYS, "0"), set())
+        self.assertEqual(B.mouse_buttons(CONSUMER_KEYS, "40"), set())
+        self.assertEqual(B.mouse_buttons(MOUSE_KEYS, "0"), set())  # buttons without motion: not a pointer
+        self.assertEqual(B.mouse_buttons("ff0000 0 0 0 0 0", MOUSE_REL), set())  # BTN_LEFT shifted out of place
+
+    def test_left_click_is_never_offered(self):
+        self.assertNotIn(BTN_LEFT, B.mouse_buttons(MOUSE_KEYS, MOUSE_REL))
+        self.assertNotIn(BTN_LEFT, B.MOUSE_BUTTONS)
+        m, _v, _c, _d = mouse_mapper()
+        control = m.controls[0]
+        self.assertEqual([b for b, _l in control.buttons], ["right", "middle", "back", "forward"])
+        self.assertEqual((control.title, control.device_actions), ("Mouse buttons", ()))
+        self.assertTrue(all("headset" not in c.title.lower() + c.subtitle.lower() for c in m.controls))
+
+    def test_finds_the_pointer_among_the_receivers_nodes(self):
+        with tempfile.TemporaryDirectory() as root:
+            usb = f"{root}/devices/pci0000:00/0000:00:14.0/usb1/1-3"
+
+            def node(path, keys, rel, event):
+                os.makedirs(f"{path}/capabilities")
+                for name, bits in (("key", keys), ("rel", rel)):
+                    with open(f"{path}/capabilities/{name}", "w") as f:
+                        f.write(bits + "\n")
+                os.makedirs(f"{root}/class/input/{event}")
+                os.symlink(path, f"{root}/class/input/{event}/device")
+            hid = f"{usb}/1-3:1.2/0003:03F0:028E.0003"
+            os.makedirs(hid)
+            os.makedirs(f"{root}/class/hidraw/hidraw4")
+            os.symlink(hid, f"{root}/class/hidraw/hidraw4/device")
+            node(f"{root}/devices/pci0000:00/0000:00:14.0/usb1/1-4/1-4:1.0/0003:046D:C077.0004/input/input9",
+                 MOUSE_KEYS, MOUSE_REL, "event2")  # another mouse, on another USB device
+            node(f"{usb}/1-3:1.0/0003:03F0:028E.0001/input/input10", MOUSE_KEYS, MOUSE_REL, "event3")
+            node(f"{usb}/1-3:1.1/0003:03F0:028E.0002/input/input11", KEYBOARD_KEYS, "0", "event4")
+            node(f"{usb}/1-3:1.1/0003:03F0:028E.0002/input/input12", CONSUMER_KEYS, "40", "event5")
+            self.assertEqual(B.find_input("/dev/hidraw4", B.mouse_node, sysfs=root),
+                             ("/dev/input/event3", {BTN_RIGHT, BTN_MIDDLE, BTN_SIDE, BTN_EXTRA}))
+            self.assertEqual(B.find_input("/dev/hidraw9", B.mouse_node, sysfs=root), (None, set()))
+
+
+class MouseButtons(unittest.TestCase):
+    def test_remapped_runs_its_action_the_rest_passes_unchanged(self):
+        m, virtual, calls, done = mouse_mapper()
+        m.remap = {"back": "run:playerctl previous"}
+        motion = ev(uinput.EV_REL, uinput.REL_X, 5) + ev(uinput.EV_REL, uinput.REL_Y, -3) + SYN
+        scan = ev(EV_MSC, MSC_SCAN, 0x90004)
+        left = (scan + ev(uinput.EV_KEY, BTN_LEFT, 1) + ev(uinput.EV_REL, uinput.REL_X, 1) + SYN
+                + scan + ev(uinput.EV_KEY, BTN_LEFT, 0) + SYN)
+        wheels = (ev(uinput.EV_REL, uinput.REL_WHEEL, -1) + ev(uinput.EV_REL, uinput.REL_WHEEL_HI_RES, -120)
+                  + ev(uinput.EV_REL, uinput.REL_HWHEEL, 1) + ev(uinput.EV_REL, uinput.REL_HWHEEL_HI_RES, 120) + SYN)
+        m.on_events(motion + scan + ev(uinput.EV_KEY, BTN_SIDE, 1) + SYN + left)
+        m.on_events(scan + ev(uinput.EV_KEY, BTN_SIDE, 0) + SYN + wheels)
+        self.assertTrue(done.wait(2))
+        self.assertEqual(calls, [("run", "playerctl previous")])
+        no_scan = left.replace(scan, b"")
+        # in order, one write per read, the SYN_REPORTs where the kernel put them and none added
+        self.assertEqual(virtual.forwarded, [motion + SYN + no_scan, SYN + wheels])
+        self.assertEqual(virtual.keys, [])
+        self.assertEqual(m.values["last_button"], "Back button")
+
+    def test_left_click_always_passes(self):
+        m, virtual, _c, _d = mouse_mapper()
+        m.remap = {"left": "disabled", "right": "disabled"}
+        click = ev(uinput.EV_KEY, BTN_LEFT, 1) + SYN + ev(uinput.EV_KEY, BTN_LEFT, 0) + SYN
+        m.on_events(click + ev(uinput.EV_KEY, BTN_RIGHT, 1) + SYN)
+        self.assertEqual(virtual.forwarded, [click + SYN])
+
+    def test_nothing_is_passed_on_without_the_grab(self):
+        m, virtual, calls, done = mouse_mapper()
+        m._grabbed = False  # no uinput: the mouse still reaches the desktop by itself
+        m.remap = {"forward": "run:true"}
+        m.on_events(ev(uinput.EV_REL, uinput.REL_X, 5) + SYN + ev(uinput.EV_KEY, BTN_EXTRA, 1) + SYN)
+        self.assertTrue(done.wait(2))
+        self.assertEqual(virtual.forwarded, [])
+
+    def test_lost_events_release_what_is_no_longer_held(self):
+        m, virtual, _c, _d = mouse_mapper()
+        m.remap = {"right": "disabled"}
+        m.on_events(ev(uinput.EV_KEY, BTN_LEFT, 1) + SYN)
+        with mock.patch.object(m, "_keys_down", return_value=0):
+            m.on_events(ev(uinput.EV_SYN, uinput.SYN_DROPPED, 0) + ev(uinput.EV_REL, uinput.REL_X, 3) + SYN
+                        + ev(uinput.EV_REL, uinput.REL_Y, 1) + SYN)
+        self.assertEqual(virtual.forwarded[1:],
+                         [ev(uinput.EV_KEY, BTN_LEFT, 0) + SYN + ev(uinput.EV_REL, uinput.REL_Y, 1) + SYN])
+
+    def test_a_failing_virtual_device_gives_the_mouse_back(self):
+        m, virtual, _c, _d = mouse_mapper()
+        errors = []
+        m._notify = lambda k, v: errors.append(v) if k == "error" else None
+        m._fd = os.open(os.devnull, os.O_RDONLY)  # EVIOCGRAB 0 fails there, quietly
+        self.addCleanup(os.close, m._fd)
+        virtual.forward = mock.Mock(side_effect=OSError(9, "Bad file descriptor"))
+        m.on_events(ev(uinput.EV_REL, uinput.REL_X, 5) + SYN)
+        self.assertFalse(m._grabbed)
+        self.assertEqual(len(errors), 1)
+        m.on_events(ev(uinput.EV_REL, uinput.REL_X, 5) + SYN)  # the desktop has it again: nothing more to pass on
+        self.assertEqual(virtual.forward.call_count, 1)
+
+    def test_device_actions_are_for_headsets(self):
+        m, _v, _c, _d = mouse_mapper()
+        with self.assertRaises(ValueError):
+            m.check_actions(["mic-mute"])
+        with self.assertRaises(ValueError):
+            m.apply("buttons", {"back": "spatial"})
+        m.check_actions(["ctrl+c", "media:next", "mouse:double-click", "macro:x", "run:true", "disabled"])
+        mapper()[0].check_actions(["mic-mute"])  # headsets keep them
+
+    def test_macro_modes(self):
+        m, virtual, _c, _d = mouse_mapper()
+        m.macros = {"spam": {"steps": "a", "mode": "hold"}, "auto": {"steps": "b", "mode": "toggle"},
+                    "one": {"steps": "c", "mode": "once"}}
+        m.remap = {"forward": "macro:spam", "back": "macro:auto", "middle": "macro:one"}
+
+        def plays(text):
+            return sum(1 for events in virtual.played if events == keymap.parse_macro(text))
+
+        def settled(text):
+            for t in list(m._repeaters):
+                t.join(2)
+            n = plays(text)
+            time.sleep(0.1)
+            return n == plays(text)
+        m.on_events(ev(uinput.EV_KEY, BTN_MIDDLE, 1) + SYN + ev(uinput.EV_KEY, BTN_MIDDLE, 0) + SYN)
+        self.assertTrue(wait_for(lambda: plays("c") == 1))
+        # hold: repeats from press to release
+        m.on_events(ev(uinput.EV_KEY, BTN_EXTRA, 1) + SYN)
+        self.assertTrue(wait_for(lambda: plays("a") >= 3))
+        m.on_events(ev(uinput.EV_KEY, BTN_EXTRA, 0) + SYN)
+        self.assertTrue(settled("a"))
+        # toggle: the release changes nothing, the next press ends it
+        m.on_events(ev(uinput.EV_KEY, BTN_SIDE, 1) + SYN + ev(uinput.EV_KEY, BTN_SIDE, 0) + SYN)
+        self.assertTrue(wait_for(lambda: plays("b") >= 3))
+        self.assertTrue(m._repeaters[-1].is_alive())
+        m.on_events(ev(uinput.EV_KEY, BTN_SIDE, 1) + SYN + ev(uinput.EV_KEY, BTN_SIDE, 0) + SYN)
+        self.assertTrue(settled("b"))
+        # stop() (unplug, nothing remapped any more) ends a running one at once
+        m.on_events(ev(uinput.EV_KEY, BTN_SIDE, 1) + SYN)
+        self.assertTrue(wait_for(lambda: m._repeaters and m._repeaters[-1].is_alive()))
+        m._end_repeats(abort=True)
+        self.assertEqual(m._repeaters, [])
+        self.assertEqual(plays("c"), 1)
+        passed = b"".join(virtual.forwarded)
+        self.assertEqual(passed, SYN * (len(passed) // len(SYN)))  # the frame ends only, not the buttons
+
+    def test_holds_the_mouse_only_while_something_is_remapped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            fifo = os.path.join(tmp, "event")
+            os.mkfifo(fifo)
+            m, _v, calls, done = mouse_mapper()
+            m._virtual, m._grabbed = None, False
+            m.event_path = fifo
+            with mock.patch.object(uinput, "available", lambda: False):
+                m.apply("buttons", {"forward": "run:true"})
+                self.assertIsNotNone(m._fd)
+                writer = os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)
+                os.write(writer, ev(uinput.EV_REL, uinput.REL_X, 1) + SYN + ev(uinput.EV_KEY, BTN_EXTRA, 1) + SYN)
+                self.assertTrue(done.wait(2))
+                self.assertEqual(calls, [("run", "true")])
                 m.apply("buttons", {})
                 self.assertIsNone(m._fd)
                 os.close(writer)

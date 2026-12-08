@@ -122,6 +122,22 @@ class Udev(unittest.TestCase):
             self.assertNotIn("#", line, "udev rejects comments after the keys")
         self.assertIn('ENV{HYPERX_LINUX_IF}=="03", ATTRS{idVendor}=="03f0", ATTRS{idProduct}=="02cc"', rules())
 
+    def test_input_nodes_of_d_series_mice(self):
+        # their event nodes are granted like the headsets', after the input label; other mice's are not
+        from hyperx_linux.drivers import DRIVERS, Kind
+        from hyperx_linux.drivers import mouse_dseries as dseries
+        text = rules()
+        inputs = text[text.index('LABEL="hyperx_linux_input"'):]
+        for d in (dseries.Dart, dseries.DartCable, dseries.HasteWireless, dseries.HasteWirelessCable):
+            for vid, pid, _v in d.ids:
+                self.assertIn(f'\nATTRS{{idVendor}}=="{vid:04x}", ATTRS{{idProduct}}=="{pid:04x}", TAG+="uaccess"\n',
+                              inputs)
+        others = {(vid, pid) for d in DRIVERS if d.kind == Kind.MOUSE and not d.host_buttons for vid, pid, _v in d.ids}
+        self.assertTrue(others)
+        for _vid, pid in others:
+            self.assertNotIn(f'ATTRS{{idProduct}}=="{pid:04x}"', inputs)
+        self.assertIn('ATTRS{idProduct}=="16e1", TAG+="uaccess", GROUP="hyperx", MODE="0660"', rules(group="hyperx"))
+
     def test_udevadm_verify(self):
         import shutil
         import subprocess

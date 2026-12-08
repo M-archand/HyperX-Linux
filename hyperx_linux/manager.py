@@ -47,7 +47,7 @@ def discover() -> tuple[dict[str, tuple[NodeInfo, type[Driver]]], list[NodeInfo]
 class Device:
     """An opened device: its node, its driver and what this computer does for it (audio engine,
     button mapper). Opening one doesn't read it: the caller does, with driver.refresh(). The button
-    mapper only takes the headset's buttons once restore() or apply() gives it a remapped one."""
+    mapper only takes the device's buttons once restore() or apply() gives it a remapped one."""
 
     def __init__(self, info: NodeInfo, driver_cls: type[Driver],
                  notify: Callable[[str, object], None] = lambda key, value: None,
@@ -55,7 +55,7 @@ class Device:
         self.info = info
         self.key = info.usb_path or info.path
         self.audio: audio.AudioEngine | None = None  # spatial audio, software EQ, voice processing
-        self.buttons: buttons.ButtonMapper | None = None  # other actions for the headset's buttons
+        self.buttons: buttons.ButtonMapper | None = None  # other actions for the headset's or mouse's buttons
         self.node = Node(info)
         driver = None
         try:
@@ -70,6 +70,8 @@ class Device:
                                 if (v == "spatial" and self.audio) or (v in toggles and driver.has(toggles[v])
                                                                        and driver.control(toggles[v]).writable))
                 self.buttons = buttons.ButtonMapper.for_node(info.path, notify, device_action, actions)
+            elif driver.kind == Kind.MOUSE and driver.host_buttons:  # no device actions: those are headsets'
+                self.buttons = buttons.ButtonMapper.for_node(info.path, notify, device_action, (), buttons.MOUSE)
         except BaseException:
             self._discard(driver)
             raise

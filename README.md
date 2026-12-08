@@ -28,6 +28,10 @@ is an unofficial replacement for NGENUITY, which only exists for Windows.
   mute can run a shortcut, a media key, a macro, a command, or toggle the microphone, monitoring or
   spatial audio. NGENUITY only offers this on the Cloud Alpha 2; here it works on every headset whose
   buttons reach the computer as media keys.
+- **Other actions for D-series mouse buttons** (Pulsefire Dart, Pulsefire Haste Wireless): right,
+  middle, back and forward can run a shortcut, a media key, a mouse button, a macro (once, repeated
+  until pressed again, or while held) or a command. Done by the app; nothing is written to the mouse,
+  and left click always stays left click.
 - A **command line** for scripts and status bars.
 - `hyperx-linux diag`, a read-only report to attach to an issue so new devices can be added.
 
@@ -192,6 +196,9 @@ pass the other buttons on and type the chosen keys. The udev rules grant both; `
 of the logged-in user create virtual keyboards, the same rule Steam installs. Delete the
 `uinput` line from `/etc/udev/rules.d/70-hyperx-linux.rules` if you don't want it (button actions
 that type keys and the pass-through of volume stop working; commands and toggles keep working).
+The D-series mice work the same way: while one of their buttons is remapped the app takes the mouse's
+own input device and passes its motion, wheel and other buttons on through `uinput`. Without `uinput`
+the app doesn't take the mouse, so a remapped button does its own function too.
 
 **Security note for some keyboards.** On Linux, the Alloy Origins, Alloy Elite 2 and Alloy Origins
 60/65 accept lighting commands only through the hidraw node of their **keyboard interface**. Granting

@@ -23,6 +23,7 @@ class DSeriesMouse(Driver):
     live_color_reverts = False  # True: the mouse falls back to its saved effect after ~2 s
     held_controls = frozenset({"color", "brightness"})  # only while live_color_reverts: keepalive_seconds
     has_lift_off = False
+    host_buttons = True  # remaps and macros happen on the computer (buttons.py); D4/D5/D6 are never sent
 
     @classmethod
     def match_interface(cls, info):

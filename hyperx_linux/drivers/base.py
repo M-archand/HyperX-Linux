@@ -33,6 +33,9 @@ class Driver:
     sources: ClassVar[tuple[str, ...]] = ()  # where the protocol comes from
     poll_seconds: ClassVar[float] = 60.0  # light refresh (battery) when nothing else happens
     wireless: ClassVar[bool] = False  # has a separate "device online" state (dongle without headset)
+    # mice: the app may take the mouse's input node to give its buttons other actions (buttons.MOUSE),
+    # all on the computer; the udev rules then grant its input nodes too
+    host_buttons: ClassVar[bool] = False
 
     def __init__(self, node: Node, notify: Callable[[str, object], None]):
         self.node = node

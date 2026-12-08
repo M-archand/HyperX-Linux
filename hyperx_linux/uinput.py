@@ -9,6 +9,7 @@ from __future__ import annotations
 import fcntl
 import os
 import struct
+import threading
 import time
 
 from . import keymap
@@ -41,7 +42,11 @@ BUTTON_TO_KEY = {1: 0x110, 2: 0x111, 4: 0x112, 8: 0x113, 16: 0x114}  # keymap.MO
 KEY_MICMUTE = 248
 
 EV_SYN, EV_KEY, EV_REL = 0x00, 0x01, 0x02
-REL_X, REL_Y, REL_WHEEL = 0x00, 0x01, 0x08
+SYN_REPORT, SYN_DROPPED = 0x00, 0x03
+REL_X, REL_Y, REL_HWHEEL, REL_WHEEL, REL_WHEEL_HI_RES, REL_HWHEEL_HI_RES = 0x00, 0x01, 0x06, 0x08, 0x0B, 0x0C
+RELS = (REL_X, REL_Y, REL_HWHEEL, REL_WHEEL, REL_WHEEL_HI_RES, REL_HWHEEL_HI_RES)
+HI_RES_NOTCH = 120  # REL_WHEEL_HI_RES units per wheel notch
+BTN_LEFT, BTN_TASK = 0x110, 0x117  # the mouse buttons hid-input.c maps (left, right, middle, side, extra, …)
 UI_SET_EVBIT, UI_SET_KEYBIT, UI_SET_RELBIT = 0x40045564, 0x40045565, 0x40045566
 UI_DEV_SETUP, UI_DEV_CREATE, UI_DEV_DESTROY = 0x405C5503, 0x5501, 0x5502
 BUS_VIRTUAL = 0x06
@@ -54,7 +59,8 @@ def available() -> bool:
 
 
 class VirtualInput:
-    """One virtual device with every key, the five mouse buttons and the wheel."""
+    """One virtual device with every key, the mouse buttons, motion and both wheels (with their
+    high-resolution events, so a grabbed mouse's events can be passed on as they are)."""
 
     def __init__(self, name: str = "HyperX Linux virtual input"):
         path = next((p for p in PATHS if os.path.exists(p)), PATHS[0])
@@ -62,9 +68,9 @@ class VirtualInput:
         try:
             for ev in (EV_SYN, EV_KEY, EV_REL):
                 fcntl.ioctl(self.fd, UI_SET_EVBIT, ev)
-            for code in sorted({*range(1, 249), *BUTTON_TO_KEY.values()}):
+            for code in sorted({*range(1, 249), *BUTTON_TO_KEY.values(), *range(BTN_LEFT, BTN_TASK + 1)}):
                 fcntl.ioctl(self.fd, UI_SET_KEYBIT, code)
-            for rel in (REL_X, REL_Y, REL_WHEEL):
+            for rel in RELS:
                 fcntl.ioctl(self.fd, UI_SET_RELBIT, rel)
             setup = struct.pack("HHHH80sI", BUS_VIRTUAL, 0x03F0, 0x0001, 1, name.encode()[:79], 0)
             fcntl.ioctl(self.fd, UI_DEV_SETUP, setup)
@@ -75,19 +81,28 @@ class VirtualInput:
         time.sleep(0.2)  # let the compositor pick the new device up before the first event
 
     def close(self) -> None:
+        """Destroying the device releases whatever it still holds pressed (the kernel does that)."""
+        if self.fd < 0:
+            return
         try:
             fcntl.ioctl(self.fd, UI_DEV_DESTROY)
         except OSError:
             pass
         os.close(self.fd)
+        self.fd = -1  # a late write fails (EBADF) instead of reaching whatever reuses the number
 
     # ------------------------------------------------------------- events
     def emit(self, type_: int, code: int, value: int) -> None:
         os.write(self.fd, EVENT.pack(0, 0, type_, code, value))
 
+    def forward(self, events: bytes) -> None:
+        """input_event structs read from a grabbed device, passed on unchanged in one write. The kernel
+        stamps the time; the SYN_REPORTs among them keep the device's frames."""
+        os.write(self.fd, events)
+
     def key(self, code: int, down: bool) -> None:
-        self.emit(EV_KEY, code, 1 if down else 0)
-        self.emit(EV_SYN, 0, 0)
+        # one write: a frame another thread passes on meanwhile can't split the key from its SYN
+        os.write(self.fd, EVENT.pack(0, 0, EV_KEY, code, 1 if down else 0) + EVENT.pack(0, 0, EV_SYN, SYN_REPORT, 0))
 
     def tap(self, codes: list[int]) -> None:
         """Press the keys in order and release them in reverse (a shortcut)."""
@@ -99,8 +114,11 @@ class VirtualInput:
             time.sleep(0.01)
 
     def wheel(self, steps: int) -> None:
-        self.emit(EV_REL, REL_WHEEL, steps)
-        self.emit(EV_SYN, 0, 0)
+        # both, as the kernel sends them for a real wheel: libinput reads only the high-resolution one
+        # from a device that has it, X11's evdev driver only the other
+        os.write(self.fd, EVENT.pack(0, 0, EV_REL, REL_WHEEL, steps)
+                 + EVENT.pack(0, 0, EV_REL, REL_WHEEL_HI_RES, steps * HI_RES_NOTCH)
+                 + EVENT.pack(0, 0, EV_SYN, SYN_REPORT, 0))
 
     def action(self, a: keymap.Action) -> None:
         """A key, shortcut, media key or mouse button from keymap.parse_action."""
@@ -117,12 +135,18 @@ class VirtualInput:
         else:
             raise ValueError(f"can't perform {a.kind!r} on this computer")
 
-    def play(self, events: list[keymap.MacroEvent]) -> None:
+    def play(self, events: list[keymap.MacroEvent], stop: threading.Event | None = None) -> None:
+        """Play a macro; with `stop`, return as soon as it is set (between events and during pauses)."""
         for e in events:
+            if stop is not None and stop.is_set():
+                return
             if e.kind == "key" and HID_TO_KEY[e.code]:
                 self.key(HID_TO_KEY[e.code], e.down)
             elif e.kind == "button" and e.code in BUTTON_TO_KEY:
                 self.key(BUTTON_TO_KEY[e.code], e.down)
             elif e.kind == "wheel" and e.down:
                 self.wheel(e.code)
-            time.sleep(e.delay_ms / 1000)
+            if stop is None:
+                time.sleep(e.delay_ms / 1000)
+            elif stop.wait(e.delay_ms / 1000):
+                return

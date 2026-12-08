@@ -3,8 +3,8 @@
 # The number must stay below 73 so systemd's 73-seat-late.rules applies the uaccess tag.
 
 ACTION=="remove", GOTO="hyperx_linux_end"
-# Headset buttons given other actions: uinput passes the untouched buttons on and types the chosen keys
-# (the same rule Steam ships); the headsets' own input devices are further below.
+# Buttons given other actions (headsets, some mice): uinput passes the untouched input on and types the
+# chosen keys (the same rule Steam ships); the devices' own input devices are further below.
 KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"
 SUBSYSTEM=="input", KERNEL=="event*", GOTO="hyperx_linux_input"
 SUBSYSTEM!="hidraw", GOTO="hyperx_linux_end"
@@ -222,7 +222,7 @@ ENV{HYPERX_LINUX_IF}=="00", ATTRS{idVendor}=="0951", ATTRS{idProduct}=="1705", T
 ENV{HYPERX_LINUX_IF}=="00", ATTRS{idVendor}=="03f0", ATTRS{idProduct}=="0493", TAG+="uaccess"
 GOTO="hyperx_linux_end"
 
-# The input devices of the headsets: only their own buttons (media keys, mute)
+# The input devices of the headsets (media keys, mute) and of the mice whose buttons the app remaps
 LABEL="hyperx_linux_input"
 
 ATTRS{idVendor}=="03f0", ATTRS{idProduct}=="06be", TAG+="uaccess"
@@ -262,5 +262,11 @@ ATTRS{idVendor}=="0951", ATTRS{idProduct}=="173f", TAG+="uaccess"
 ATTRS{idVendor}=="03f0", ATTRS{idProduct}=="08be", TAG+="uaccess"
 ATTRS{idVendor}=="03f0", ATTRS{idProduct}=="0ac1", TAG+="uaccess"
 ATTRS{idVendor}=="03f0", ATTRS{idProduct}=="0cc1", TAG+="uaccess"
+ATTRS{idVendor}=="0951", ATTRS{idProduct}=="16e1", TAG+="uaccess"
+ATTRS{idVendor}=="03f0", ATTRS{idProduct}=="068e", TAG+="uaccess"
+ATTRS{idVendor}=="0951", ATTRS{idProduct}=="16e2", TAG+="uaccess"
+ATTRS{idVendor}=="03f0", ATTRS{idProduct}=="088e", TAG+="uaccess"
+ATTRS{idVendor}=="03f0", ATTRS{idProduct}=="028e", TAG+="uaccess"
+ATTRS{idVendor}=="03f0", ATTRS{idProduct}=="048e", TAG+="uaccess"
 
 LABEL="hyperx_linux_end"

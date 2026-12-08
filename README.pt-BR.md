@@ -25,6 +25,10 @@ iluminação e mais. É um substituto não oficial do NGENUITY, que só existe p
   mudo podem disparar um atalho, uma tecla de mídia, um macro, um comando, ou ligar/desligar o
   microfone, o monitoramento ou o áudio espacial. O NGENUITY só oferece isso no Cloud Alpha 2; aqui
   funciona em todo headset cujos botões chegam ao computador como teclas de mídia.
+- **Outras ações para os botões dos mouses da série D** (Pulsefire Dart, Pulsefire Haste Wireless):
+  direito, meio, voltar e avançar podem disparar um atalho, uma tecla de mídia, um botão do mouse, um
+  macro (uma vez, repetindo até apertar de novo ou enquanto segurado) ou um comando. Feito pelo app;
+  nada é gravado no mouse, e o clique esquerdo continua sempre clique esquerdo.
 - **Linha de comando**: para scripts e barras de status.
 - **`hyperx-linux diag`**: relatório só de leitura para anexar numa issue e ajudar a suportar
   aparelhos novos.
@@ -175,6 +179,9 @@ headset (só as teclas de mídia dele) e o segura enquanto houver botão remapea
 dois. O `uinput` deixa programas do usuário logado criarem teclados virtuais, a mesma regra que o
 Steam instala. Se não quiser, apague a linha do `uinput` em `/etc/udev/rules.d/70-hyperx-linux.rules`:
 as ações que digitam teclas e o repasse do volume param, comandos e liga/desliga continuam.
+Os mouses da série D funcionam do mesmo jeito: enquanto um botão estiver remapeado, o app segura o
+dispositivo de entrada do mouse e repassa o movimento, a roda e os outros botões pelo `uinput`. Sem o
+`uinput` o app não segura o mouse, e o botão remapeado também faz a função original.
 
 **Atenção em alguns teclados:** no Alloy Origins, Elite 2 e Origins 60/65, o Linux só aceita os
 comandos de luz pela interface do próprio teclado. Por isso, a regra udev também permite que

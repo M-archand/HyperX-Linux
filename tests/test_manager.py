@@ -9,6 +9,8 @@ from unittest import mock
 
 from hyperx_linux import manager
 from hyperx_linux.config import Config
+from hyperx_linux.drivers import DRIVERS
+from hyperx_linux.drivers import mouse_dseries as dseries
 from hyperx_linux.drivers.base import Driver, Kind, Support
 from hyperx_linux.hid import HidError
 from hyperx_linux.lock import APP, DeviceLock
@@ -207,6 +209,41 @@ class SessionStartFailureTests(SessionTestCase):
             node, error = self.make(HeadsetDriver)
         self.assertIsInstance(error, OSError)
         self.assertTrue(node.closed)
+
+
+class MouseButtonMapperTests(unittest.TestCase):
+    """The button mapper is opt-in per driver (host_buttons): the D-series mice, no other mouse."""
+
+    def device(self, driver_cls):
+        node = FakeNode()
+        vid, pid, _v = driver_cls.ids[0]
+        info = types.SimpleNamespace(path="/dev/hidraw99", usb_path="1-1", vid=vid, pid=pid)
+        with mock.patch.object(manager, "Node", lambda info: node), \
+                mock.patch.object(manager.buttons.ButtonMapper, "for_node", return_value="mapper") as for_node:
+            dev = manager.Device(info, driver_cls)
+        self.assertEqual(node.written + node.features, [], "no HID command for the buttons")
+        return dev, for_node
+
+    def test_dart_and_haste_wireless_get_it(self):
+        for cls in (dseries.Dart, dseries.DartCable, dseries.HasteWireless, dseries.HasteWirelessCable):
+            with self.subTest(cls.__name__):
+                dev, for_node = self.device(cls)
+                self.assertEqual(dev.buttons, "mapper")
+                # mice get no device actions (mic mute, sidetone, spatial are the headsets')
+                for_node.assert_called_once_with("/dev/hidraw99", mock.ANY, mock.ANY, (), manager.buttons.MOUSE)
+
+    def test_other_mice_do_not(self):
+        others = [d for d in DRIVERS if d.kind == Kind.MOUSE and d.__module__ != dseries.__name__]
+        self.assertTrue(others)
+        for cls in others + [dseries.FPSProCD, IdleDevice]:
+            with self.subTest(cls.__name__):
+                dev, for_node = self.device(cls)
+                for_node.assert_not_called()
+                self.assertIsNone(dev.buttons)
+
+    def test_only_the_d_series_opts_in(self):
+        self.assertEqual({d for d in DRIVERS if d.host_buttons},
+                         {dseries.Dart, dseries.DartCable, dseries.HasteWireless, dseries.HasteWirelessCable})
 
 
 class SessionWorkerTests(SessionTestCase):

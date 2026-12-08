@@ -21,8 +21,8 @@ HEADER = """\
 # The number must stay below 73 so systemd's 73-seat-late.rules applies the uaccess tag.
 
 ACTION=="remove", GOTO="hyperx_linux_end"
-# Headset buttons given other actions: uinput passes the untouched buttons on and types the chosen keys
-# (the same rule Steam ships); the headsets' own input devices are further below.
+# Buttons given other actions (headsets, some mice): uinput passes the untouched input on and types the
+# chosen keys (the same rule Steam ships); the devices' own input devices are further below.
 KERNEL=="uinput", SUBSYSTEM=="misc", {grant}, OPTIONS+="static_node=uinput"
 SUBSYSTEM=="input", KERNEL=="event*", GOTO="hyperx_linux_input"
 SUBSYSTEM!="hidraw", GOTO="hyperx_linux_end"
@@ -31,7 +31,7 @@ SUBSYSTEMS=="usb", ATTRS{{bInterfaceNumber}}=="?*", ENV{{HYPERX_LINUX_IF}}="$att
 INPUT_HEADER = """\
 GOTO="hyperx_linux_end"
 
-# The input devices of the headsets: only their own buttons (media keys, mute)
+# The input devices of the headsets (media keys, mute) and of the mice whose buttons the app remaps
 LABEL="hyperx_linux_input"
 """
 GROUP_NOTE = """\
@@ -39,6 +39,12 @@ GROUP_NOTE = """\
 # to the "{group}" group instead: add your user to it and log in again.
 """
 FOOTER = 'LABEL="hyperx_linux_end"\n'
+
+
+def grants_input(d) -> bool:
+    """Whether the app reads this driver's input event nodes (buttons.ButtonMapper): headsets, and mice
+    that opt in with host_buttons."""
+    return d.kind == Kind.HEADSET or (d.kind == Kind.MOUSE and d.host_buttons)
 
 
 def rules(group: str | None = None) -> str:
@@ -62,12 +68,14 @@ def rules(group: str | None = None) -> str:
                     lines.append(f"#   {variant}")
                 lines.append(f"{match}, {grant}")
     lines.append(INPUT_HEADER)
-    headsets = []
+    inputs = []
     for d in DRIVERS:
+        if not grants_input(d):
+            continue
         for vid, pid, _variant in d.ids:
-            if d.kind == Kind.HEADSET and not is_firmware_mode(vid, pid) and (vid, pid) not in headsets:
-                headsets.append((vid, pid))
-    lines += [f'ATTRS{{idVendor}}=="{vid:04x}", ATTRS{{idProduct}}=="{pid:04x}", {grant}' for vid, pid in headsets]
+            if not is_firmware_mode(vid, pid) and (vid, pid) not in inputs:
+                inputs.append((vid, pid))
+    lines += [f'ATTRS{{idVendor}}=="{vid:04x}", ATTRS{{idProduct}}=="{pid:04x}", {grant}' for vid, pid in inputs]
     lines += ["", FOOTER]
     return "\n".join(lines)
 

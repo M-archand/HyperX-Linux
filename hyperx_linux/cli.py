@@ -269,6 +269,8 @@ def cmd_set(a) -> int:
         if c.id in ("buttons", "button_macros"):  # performed by the app while it runs: just saved
             saved = cfg.device(d.driver_id())
             value = parse(c, a.value)
+            if c.id == "buttons" and dev.buttons:  # e.g. mic-mute is for headsets, not mice
+                dev.buttons.check_actions(value.values())
             if value:
                 value = {k: v for k, v in {**(saved.get(c.id) or {}), **value}.items()
                          if v is not None and v != "default"}

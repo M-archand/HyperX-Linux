@@ -284,9 +284,16 @@ every button edge and on wake; there is no periodic heartbeat.
 ### What the driver implements
 
 - **Dart / Dart cable / Haste Wireless / Haste Wireless cable** (`DSeriesMouse`): battery, DPI (200-16000),
-  DPI stage 1-5, polling, colour, brightness; lift-off on the Haste Wireless. Not implemented: sniper DPI,
-  per-stage colours, enabling stages, button remapping, macros, LED effects, the low-battery threshold,
-  hardware info, hidden debounce.
+  DPI stage 1-5, polling, colour, brightness; lift-off on the Haste Wireless. Not implemented on the mouse:
+  sniper DPI, per-stage colours, enabling stages, button remapping (`D4`), macros (`D5`/`D6`), LED effects,
+  the low-battery threshold, hardware info, hidden debounce.
+- **Buttons and macros on the computer** (`host_buttons`, `hyperx_linux/buttons.py`): while a button is
+  remapped the app grabs the mouse's evdev node (the one with `BTN_LEFT` and `REL_X` on the same USB device;
+  the receiver's keyboard and consumer nodes are skipped), runs the action of right, middle, back or forward,
+  and passes every other event (motion, both wheels with their hi-res events, other buttons, `SYN_REPORT`)
+  on unchanged through uinput. Left click is never remappable; the DPI button is handled by the firmware and
+  is not an input event, so it is not offered. Actions: keys, media keys, mouse buttons, macros (once, repeat
+  until pressed again, repeat while held), `run:` commands, disabled. No command is sent to the mouse.
 - Reads: `46` (link, receiver models), `51 00 00`, `53 00 00`, `50 03` (polling only), `52 00 00`
   (brightness `[7]`, colour `[8..10]` when the effect nibble is 0). Battery polled every 30 s; the `FF 03`
   event updates stage, power state and link.
