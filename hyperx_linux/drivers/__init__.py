@@ -32,9 +32,8 @@ def display_name(info: NodeInfo) -> str:
         suffix = " (USB-C)" if (info.vid, info.pid) in DETECTION_ONLY else ""
         return known[0] + suffix
     name = info.name
-    for vendor in ("HP, Inc ", "Kingston "):  # str.removeprefix needs Python 3.9
-        if name.startswith(vendor):
-            name = name[len(vendor):]
+    for vendor in ("HP, Inc ", "Kingston "):
+        name = name.removeprefix(vendor)
     name = name.strip()
     return name or f"HyperX device {info.usb_id}"
 

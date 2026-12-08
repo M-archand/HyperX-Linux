@@ -67,8 +67,8 @@ grava na memória do teclado fica experimental até alguém confirmar.
 
 ## Instalar
 
-Uma linha, em qualquer distro com GTK 4 (Ubuntu 22.04+, Debian 12+, Fedora, Arch, openSUSE,
-Pop!_OS, Mint 21+, Void, Alpine…):
+Uma linha, em qualquer distro com GTK 4 (Ubuntu 24.04+, Debian 13+, Fedora, Arch, openSUSE,
+Pop!_OS, Mint 22+, Void, Alpine…):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/GabrielRoncari/Hyperx-LINUX/main/install.sh | sh
@@ -85,9 +85,9 @@ pede a sua senha na janela do sistema e o aparelho aparece em instantes.
 
 | Seu sistema | Como |
 |---|---|
-| Ubuntu 22.04+, Debian 12+, Fedora, Arch/Manjaro, openSUSE Tumbleweed, Pop!_OS, Mint 21+, Void, Alpine, Solus… | a linha acima, ou o [install.sh de um clone](#a-partir-de-um-clone) |
+| Ubuntu 24.04+, Debian 13+, Fedora, Arch/Manjaro, openSUSE Tumbleweed, Pop!_OS, Mint 22+, Void, Alpine, Solus… | a linha acima, ou o [install.sh de um clone](#a-partir-de-um-clone) |
 | Gentoo | instale os pacotes abaixo você mesmo e depois rode o install.sh |
-| Debian 11, Ubuntu 20.04 e outros sem GTK 4 | [Flatpak](#com-flatpak) para a janela (o install.sh ainda instala a linha de comando) |
+| Debian 12, Ubuntu 22.04 e anteriores, outros sem GTK 4 ou Python 3.12 | [Flatpak](#com-flatpak) |
 | Fedora Silverblue/Kinoite, Bazzite, SteamOS e outros sistemas imutáveis | [Flatpak](#com-flatpak) |
 | NixOS | o install.sh mostra a linha para pôr no `configuration.nix` |
 
@@ -100,7 +100,7 @@ cd Hyperx-LINUX
 ```
 
 O `install.sh` é `sh` POSIX puro (bash, dash, BusyBox). Com `--no-deps` ele não mexe nos seus
-pacotes; estes são os que ele instalaria (só a linha de comando precisa apenas de Python 3.8+):
+pacotes; estes são os que ele instalaria (só a linha de comando precisa apenas de Python 3.12+):
 
 ```sh
 sudo apt install python3-gi python3-gi-cairo gir1.2-gtk-4.0 gir1.2-adw-1     # Debian, Ubuntu, Pop!_OS, Mint
@@ -140,7 +140,7 @@ sudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=hi
 Sem systemd, use `udev-rules --group hyperx` e entre no grupo
 (`sudo groupadd -r hyperx && sudo usermod -aG hyperx $USER`).
 
-O instalador foi testado de verdade, instalando as dependências, no Debian 12, Ubuntu 22.04, Fedora, openSUSE Tumbleweed, Arch, Void e Alpine 3.20. Testado com Python 3.8 a 3.14 e com GTK/libadwaita 4.6/1.1 (Ubuntu 22.04), 4.8/1.2 (Debian 12),
+O instalador foi testado de verdade, instalando as dependências, no Fedora, openSUSE Tumbleweed, Arch, Void e Alpine 3.20. Testado com Python 3.12 a 3.14 e com GTK/libadwaita 4.6/1.1 (Ubuntu 22.04), 4.8/1.2 (Debian 12),
 4.12/1.4 (openSUSE Leap 15.6, RHEL 9) e 4.22/1.9 (versões atuais). Em bibliotecas mais antigas
 alguns widgets são mais simples, mas as funções são as mesmas.
 

@@ -63,8 +63,8 @@ valuable contribution you can make: see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Install
 
-One line, on any distribution with GTK 4 (Ubuntu 22.04+, Debian 12+, Fedora, Arch, openSUSE,
-Pop!_OS, Mint 21+, Void, Alpine…):
+One line, on any distribution with GTK 4 (Ubuntu 24.04+, Debian 13+, Fedora, Arch, openSUSE,
+Pop!_OS, Mint 22+, Void, Alpine…):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/GabrielRoncari/Hyperx-LINUX/main/install.sh | sh
@@ -81,9 +81,9 @@ password in the system's dialog and the device shows up a moment later.
 
 | Your system | How |
 |---|---|
-| Ubuntu 22.04+, Debian 12+, Fedora, Arch/Manjaro, openSUSE Tumbleweed, Pop!_OS, Mint 21+, Void, Alpine, Solus… | the line above, or [install.sh from a clone](#from-a-clone) |
+| Ubuntu 24.04+, Debian 13+, Fedora, Arch/Manjaro, openSUSE Tumbleweed, Pop!_OS, Mint 22+, Void, Alpine, Solus… | the line above, or [install.sh from a clone](#from-a-clone) |
 | Gentoo | install the packages below yourself, then install.sh |
-| Debian 11, Ubuntu 20.04 and others without GTK 4 | [Flatpak](#with-flatpak) for the window (install.sh still gives you the command line) |
+| Debian 12, Ubuntu 22.04 and older, others without GTK 4 or Python 3.12 | [Flatpak](#with-flatpak) |
 | Fedora Silverblue/Kinoite, Bazzite, SteamOS and other immutable systems | [Flatpak](#with-flatpak) |
 | NixOS | install.sh prints the line to add to `configuration.nix` |
 
@@ -96,7 +96,7 @@ cd Hyperx-LINUX
 ```
 
 `install.sh` is plain POSIX `sh` (bash, dash, BusyBox). With `--no-deps` it doesn't touch your
-packages; these are what it would install (the command line alone needs only Python 3.8+):
+packages; these are what it would install (the command line alone needs only Python 3.12+):
 
 ```sh
 sudo apt install python3-gi python3-gi-cairo gir1.2-gtk-4.0 gir1.2-adw-1     # Debian, Ubuntu, Pop!_OS, Mint
@@ -141,9 +141,9 @@ Without systemd, use `udev-rules --group hyperx` instead and add yourself to tha
 
 | | Versions |
 |---|---|
-| Python | 3.8 to 3.14 |
+| Python | 3.12 to 3.14 |
 | GTK / libadwaita | 4.6 / 1.1 (Ubuntu 22.04), 4.8 / 1.2 (Debian 12), 4.12 / 1.4 (openSUSE Leap 15.6, RHEL 9), 4.22 / 1.9 (current releases) |
-| Installer | real installs, dependencies included, on Debian 12, Ubuntu 22.04, Fedora, openSUSE Tumbleweed, Arch, Void and Alpine 3.20 (each then read a real headset); bash, dash and BusyBox; the eudev (group) path in a dry run |
+| Installer | real installs, dependencies included, on Fedora, openSUSE Tumbleweed, Arch, Void and Alpine 3.20 (each then read a real headset); bash, dash and BusyBox; the eudev (group) path in a dry run |
 | Real hardware | Cloud III S Wireless on Pop!_OS 24.04 (COSMIC), installed and as a Flatpak |
 
 Older libraries get simpler widgets with the same features (a fixed sidebar instead of the adaptive

@@ -61,7 +61,7 @@ fetch_source() {
     exec sh "$DOWNLOADED/install.sh" "$@"
 }
 
-python_ok() { python3 -c 'import sys; sys.exit(sys.version_info < (3, 8))' >/dev/null 2>&1; }
+python_ok() { python3 -c 'import sys; sys.exit(sys.version_info < (3, 12))' >/dev/null 2>&1; }
 # a real import: the typelibs GTK depends on (cairo, Pango…) may be missing even when Gtk's is there,
 # and so may PyGObject's cairo support (python3-gi-cairo), which the drawings need
 gui_ok() {
@@ -191,7 +191,7 @@ main() {
     fetch_source "$@"
     if [ -n "$want_deps" ] && [ -z "$rules_only" ]; then install_deps; fi
     if ! python_ok; then
-        say "Python 3.8 or newer is required (or use the Flatpak, see the README)."; exit 1
+        say "Python 3.12 or newer is required (or use the Flatpak, see the README)."; exit 1
     fi
     if [ -n "$rules_only" ]; then install_rules; return 0; fi
     if ! gui_ok; then

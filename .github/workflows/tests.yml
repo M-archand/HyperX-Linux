@@ -5,9 +5,9 @@ jobs:
     strategy:
       matrix:
         include:
-          - {os: ubuntu-22.04, python: "3.8"}   # oldest supported (CLI only distros: Ubuntu 20.04)
-          - {os: ubuntu-latest, python: "3.10"}
+          - {os: ubuntu-24.04, python: "3.12"}   # oldest supported (Ubuntu 24.04, Pop!_OS 24.04)
           - {os: ubuntu-latest, python: "3.13"}
+          - {os: ubuntu-latest, python: "3.14"}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -29,8 +29,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {image: "debian:12"}
-          - {image: "ubuntu:22.04"}
+          - {image: "debian:13"}
+          - {image: "ubuntu:24.04"}
           - {image: "fedora:latest"}
           - {image: "opensuse/tumbleweed:latest"}
           - {image: "archlinux:latest", prep: "pacman -Sy --noconfirm"}
