@@ -22,6 +22,7 @@ class Feature7Mouse(Driver):
     kind = Kind.MOUSE
     interfaces = (1,)
     keepalive_seconds = 0.25
+    held_controls = frozenset({"color", "brightness"})
     controls = (
         Color("color", "Color", Group.LIGHTING, "Kept while the app runs", readable=False, persist=True),
         Range("brightness", "Brightness", Group.LIGHTING, readable=False, persist=True,

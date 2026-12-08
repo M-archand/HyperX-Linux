@@ -264,6 +264,32 @@ class Translations(unittest.TestCase):
                         self.assertIn(t, PT_BR, f"{d.__name__}: add a pt-BR translation in i18n.py")
 
 
+class HeldSettings(unittest.TestCase):
+    """Settings a device keeps only while they are re-sent (keepalive): the CLI warns about them."""
+
+    def held(self, cls):
+        d = cls(FakeNode(), Recorder())
+        return {c.id for c in d.controls if d.held(c.id)}
+
+    def test_every_driver_holds_lighting_it_sends(self):
+        for d in DRIVERS:
+            with self.subTest(driver=d.__name__):
+                drv = d(FakeNode(), Recorder())
+                held = {c for c in drv.controls if drv.held(c.id)}
+                self.assertTrue(all(c.group == C.Group.LIGHTING and not isinstance(c, C.Action) for c in held))
+                self.assertTrue(not held or drv.keepalive_seconds)
+
+    def test_which_settings_are_held(self):
+        from hyperx_linux.drivers.mouse_dseries import HasteWireless
+        from hyperx_linux.drivers.ngenuity_kb import AlloyOrigins65
+        self.assertEqual(self.held(AlloyEliteRGB), {"color", "brightness"})  # brightness dims the frames
+        self.assertEqual(self.held(AlloyOriginsCore), {"color"})  # brightness is the keyboard's own
+        self.assertEqual(self.held(Dart), set())  # keeps its colour
+        self.assertEqual(self.held(HasteWireless), {"color", "brightness"})  # falls back after ~2 s
+        self.assertEqual(self.held(AlloyOrigins65), {"effect", "color", "color2", "direction", "speed", "key_colors"})
+        self.assertIn("brightness", self.held(AlloyOrigins60))  # software brightness on this one
+
+
 def hid_node(vid, pid, name, path="/dev/hidraw3", usb_path="1-2"):
     from hyperx_linux.hid import NodeInfo, parse_descriptor
     return NodeInfo(path, vid, pid, 3, name, 0, usb_path, 0x0100, parse_descriptor(b""), b"")

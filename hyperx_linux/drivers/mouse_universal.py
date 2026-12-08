@@ -41,6 +41,7 @@ def universal_controls(polling: tuple[int, ...], dpi_max: int, battery: bool, li
 class UniversalMouse(UniversalDevice):
     kind = Kind.MOUSE
     keepalive_seconds = LIVE_COLOR_HOLD_S
+    held_controls = frozenset({"color"})
     poll_seconds = 30.0
     leds = 1
 

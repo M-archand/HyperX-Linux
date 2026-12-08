@@ -21,6 +21,7 @@ class DSeriesMouse(Driver):
     dpi_unit = 50  # DPI per step in D3 02 / 53
     polling_offset = 52  # polling code inside the 50 03 config dump
     live_color_reverts = False  # True: the mouse falls back to its saved effect after ~2 s
+    held_controls = frozenset({"color", "brightness"})  # only while live_color_reverts: keepalive_seconds
     has_lift_off = False
 
     @classmethod
@@ -234,6 +235,7 @@ class FPSProCD(Driver):
     ids = ((0x0951, 0x1729, "rev. CD"), (0x03F0, 0x0693, "rev. CD"))
     interfaces = (2,)
     keepalive_seconds = 0.25  # NGENUITY streams the colour at 12-16 Hz
+    held_controls = frozenset({"color"})
     controls = (
         Choice("polling", "Polling rate", Group.PERFORMANCE, readable=False, persist=True,
                options=tuple((hz, f"{hz} Hz") for hz in POLLING.values())),

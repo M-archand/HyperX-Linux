@@ -25,6 +25,7 @@ class QuadCast2S(UniversalDevice):
     interfaces = (1,)
     keepalive_seconds = 0.2  # falls back to the stored frame/rainbow when frames stop
     controls = (COLOR, HW_BRIGHTNESS)
+    held_controls = frozenset({"color"})
     sources = ("https://gitlab.com/CalcProgrammer1/OpenRGB/-/issues/5113", "https://github.com/MuffinMario/quadcast2Srgb",
                "https://github.com/terracatta/omarchy-limelight")
 
@@ -70,6 +71,7 @@ class QuadCast2(Driver):
     ids = ((0x03F0, 0x09AF, "LED controller"),)
     interfaces = (0,)
     keepalive_seconds = 0.5  # back to 100 % about 1 s after the host stops
+    held_controls = frozenset({"brightness"})
     controls = (Range("brightness", "LED brightness", Group.LIGHTING, readable=False, persist=True,
                       min=0, max=100, step=1, unit="%"),)
     sources = ("https://github.com/colaquecez/quadcast-control", "https://github.com/Ors1mer/QuadcastRGB/issues/21")
@@ -104,6 +106,7 @@ class FuryUltra(Driver):
     interfaces = (0,)
     keepalive_seconds = 0.2
     controls = (COLOR, SOFT_BRIGHTNESS)
+    held_controls = frozenset({"color", "brightness"})
     sources = ("https://gitlab.com/CalcProgrammer1/OpenRGB",)
 
     def __init__(self, node, notify):

@@ -36,6 +36,11 @@ class KeyboardLighting(Driver):
     keepalive_seconds = 0.2
     hardware_brightness = False
     controls = (COLOR, SOFT_BRIGHTNESS)
+    held_controls = frozenset({"color", "brightness"})
+
+    def held(self, control_id: str) -> bool:
+        # hardware brightness is a setting of the keyboard; software brightness dims the frames sent
+        return super().held(control_id) and not (control_id == "brightness" and self.hardware_brightness)
 
     def __init__(self, node, notify):
         super().__init__(node, notify)

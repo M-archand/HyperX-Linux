@@ -305,9 +305,20 @@ def cmd_set(a) -> int:
             d.apply("effect", "custom")
             cfg.set_device_value(d.driver_id(), "effect", "custom")
         print(f"{c.cli_name}: {fmt(c, d.values.get(c.id, value))}")
+        if d.held(c.id):
+            print(held_note(d), file=sys.stderr)
         return 0
     finally:
         dev.close()
+
+
+def held_note(d) -> str:
+    """For a setting the device keeps only while it is re-sent: this command sends it once and exits."""
+    note = (f"note: the {d.name} shows this only while it is re-sent and goes back to its own setting in a "
+            "moment. It is saved: the app keeps it while it runs (hyperx-linux --background)")
+    if d.has("save_lighting"):
+        note += ", or store it on the keyboard: hyperx-linux set save-lighting"
+    return note + "."
 
 
 def cmd_listen(a) -> int:

@@ -280,6 +280,8 @@ class NgenuityKeyboard(Driver):
     ap_profile_id: ClassVar[int] = 0  # byte 0 of the live ("AP") profile
     profile_fixed: ClassVar[dict[int, int]] = {}  # profile bytes NGENUITY always writes
     hardware_brightness: ClassVar[bool] = True
+    # streamed lighting: once frames stop, the keyboard shows its saved lighting (save_lighting)
+    held_controls = frozenset({"effect", "color", "color2", "direction", "speed", "key_colors", "brightness"})
     frame_erase_wait: ClassVar[float] = 0.8
     macro_erase_wait: ClassVar[float] = 0.8
     matrix_commit_verified: ClassVar[bool] = True
@@ -596,6 +598,10 @@ class NgenuityKeyboard(Driver):
         if self.fx.effect.id != "static" or time.monotonic() - self._changed < ACTIVE_SECONDS:
             return FRAME_SECONDS
         return STILL_FRAME_SECONDS
+
+    def held(self, control_id: str) -> bool:
+        # hardware brightness is stored in the profile; software brightness dims the frames sent
+        return super().held(control_id) and not (control_id == "brightness" and self.hardware_brightness)
 
     def keepalive(self) -> None:
         if not self.streaming:

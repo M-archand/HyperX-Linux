@@ -3,7 +3,7 @@ import os
 import tempfile
 import types
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 
 from hyperx_linux import cli, diag, lock
@@ -88,11 +88,11 @@ class CliTests(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
-    def keyboard(self) -> FakeKeyboard:
-        node = FakeKeyboard()
+    def keyboard(self, driver=O.AlloyOrigins65, node=None) -> FakeKeyboard:
+        node = node or FakeKeyboard()
         info = types.SimpleNamespace(path="/dev/hidraw7", usb_path="1-4", usb_id="0951:16e6", vid=0x0951, pid=0x16E6)
         for patcher in (mock.patch.object(manager, "Node", lambda i: node),
-                        mock.patch.object(cli, "discover", lambda: ({"1-4": (info, O.AlloyOrigins65)}, []))):
+                        mock.patch.object(cli, "discover", lambda: ({"1-4": (info, driver)}, []))):
             patcher.start()
             self.addCleanup(patcher.stop)
         return node
@@ -131,13 +131,33 @@ class CliTests(unittest.TestCase):
 
     def test_set_reads_the_profile_before_writing_it(self):
         node = self.keyboard()
-        with redirect_stdout(io.StringIO()):
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as err:
             self.assertEqual(cli.main(["set", "game-mode", "on"]), 0)
+        self.assertEqual(err.getvalue(), "")  # stored in the keyboard's profile: no note
         self.assertEqual(node.commands()[:2], [0x05, 0x56])  # info and profile read first
         write = next(i for i, f in enumerate(node.features) if f[1] == 0x04 and f[2] == 0x57)
         stored = node.features[write + 1]
         self.assertEqual((stored[5], stored[13]), (1, 0xFF))  # game mode on, brightness kept
         DeviceLock("probe", [self.lock_path]).acquire()  # the command let the devices go
+
+    def set(self, *argv) -> str:
+        with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(cli.main(["set", *argv]), 0)
+        return err.getvalue()
+
+    def test_note_when_the_device_keeps_it_only_while_it_is_resent(self):
+        from hyperx_linux.drivers.keyboards import AlloyEliteRGB
+        from tests.fakes import FakeNode
+        self.keyboard(AlloyEliteRGB, FakeNode())
+        note = self.set("color", "#ff0000")
+        self.assertTrue(note.startswith("note: the HyperX Alloy Elite RGB shows this only while it is re-sent"), note)
+        self.assertIn("the app keeps it while it runs", note)
+        self.assertNotIn("save-lighting", note)
+        self.assertEqual(Config(self.config_path).device("AlloyEliteRGB")["color"], [255, 0, 0])  # saved for the app
+
+    def test_streamed_keyboard_lighting_points_to_save_lighting(self):
+        self.keyboard()
+        self.assertIn("hyperx-linux set save-lighting", self.set("effect", "static"))
 
 
 class SnapshotTests(unittest.TestCase):

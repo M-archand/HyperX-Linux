@@ -101,6 +101,11 @@ class Driver:
     def keepalive(self) -> None:
         """Called every keepalive_seconds when set (devices that forget state)."""
 
+    def held(self, control_id: str) -> bool:
+        """The device keeps this setting only while it is re-sent (keepalive() sends it) and goes back
+        to its own a moment after: a command that sets it and exits shows it only briefly."""
+        return bool(self.keepalive_seconds) and control_id in self.held_controls
+
     def load_state(self, saved: dict) -> None:
         """Settings kept by the app (persisted controls), without device I/O. Used by the CLI."""
 
@@ -114,3 +119,4 @@ class Driver:
         """Release anything the driver opened besides its node."""
 
     keepalive_seconds: ClassVar[float | None] = None
+    held_controls: ClassVar[frozenset[str]] = frozenset()  # what keepalive() re-sends, see held()
