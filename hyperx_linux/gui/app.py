@@ -137,8 +137,11 @@ class App(Adw.Application):
 
     # ----------------------------------------------------------------- events
     def _on_change(self, session: Session | None, key: str, value):
-        if session is None:  # device list changed
-            if self.window:
+        if session is None:
+            if key == "scan_error":
+                if value and self.window:
+                    self.window.toast(_("Looking for devices failed: {error}", error=value))
+            elif self.window:  # device list changed
                 self.window.rebuild()
         else:
             if self.window:

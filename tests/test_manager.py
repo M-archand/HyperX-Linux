@@ -168,5 +168,31 @@ class SessionWorkerTests(SessionTestCase):
         self.assertFalse(thread.is_alive())
 
 
+class ManagerScanTests(unittest.TestCase):
+    def test_scan_error_is_reported_apart_from_devices(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        m = manager.Manager(Config(os.path.join(tmp.name, "config.json")))
+        events = []
+        m.on_change = lambda s, k, v: events.append((k, v))
+        results = iter([RuntimeError("boom")] * 3 + [None] * 100)
+
+        def scan_once():
+            r = next(results)
+            if r:
+                raise r
+
+        with mock.patch.object(m, "scan_once", scan_once), mock.patch.object(manager, "SCAN_SECONDS", 0.01), \
+                mock.patch("traceback.print_exc"):
+            m.start()
+            time.sleep(0.2)
+            m._stop.set()
+            m._thread.join(1)
+        # three failures in a row: one event; then one when it's gone
+        self.assertEqual(events, [("scan_error", "RuntimeError: boom"), ("scan_error", None)])
+        self.assertEqual(m.errors, {})  # not shown as a device without permission
+        self.assertIsNone(m.scan_error)
+
+
 if __name__ == "__main__":
     unittest.main()

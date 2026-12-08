@@ -204,6 +204,7 @@ PT_BR = {
     "charging": "carregando",
     "mic muted": "mic mutado",
     "No permission to access the device": "Sem permissão para acessar o aparelho",
+    "Looking for devices failed: {error}": "Falha ao procurar aparelhos: {error}",
     "No graphical session found. The command line works anywhere: hyperx-linux -h":
         "Nenhuma sessão gráfica encontrada. A linha de comando funciona em qualquer lugar: hyperx-linux -h",
     "Run this once in a terminal; after that, supported devices work as soon as they are plugged in:":

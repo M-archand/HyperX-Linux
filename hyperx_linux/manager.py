@@ -7,6 +7,7 @@ from __future__ import annotations
 import queue
 import threading
 import time
+import traceback
 from typing import Callable
 
 from . import audio, buttons
@@ -232,6 +233,7 @@ class Manager:
         self.unsupported: list[NodeInfo] = []  # HyperX devices without a driver
         self.errors: dict[str, str] = {}  # usb path -> open error (e.g. permissions)
         self.failed: dict[str, NodeInfo] = {}  # usb path -> the node that couldn't be opened
+        self.scan_error: str | None = None  # why looking for devices failed (a bug, not a device problem)
         self.paused = False  # stop lighting keep-alives (system going to sleep)
         self.on_change: Callable[[Session | None, str, object], None] = lambda s, k, v: None
         self._lock = threading.Lock()
@@ -293,8 +295,14 @@ class Manager:
         while not self._stop.is_set():
             try:
                 self.scan_once()
+                error = None
             except Exception as e:  # never let discovery die
-                self.errors["scan"] = str(e)
+                error = f"{type(e).__name__}: {e}"
+                if error != self.scan_error:
+                    traceback.print_exc()
+            if error != self.scan_error:  # once per new error, and once when it's gone
+                self.scan_error = error
+                self.on_change(None, "scan_error", error)
             self._stop.wait(SCAN_SECONDS)
 
     def _remove(self, session: Session) -> None:

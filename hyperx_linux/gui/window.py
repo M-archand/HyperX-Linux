@@ -163,8 +163,8 @@ class Window(Adw.ApplicationWindow):
             info = self.app.manager.failed.get(key)
             if self.stack.get_child_by_name(f"error:{key}") is None:
                 self.stack.add_named(self._permission_page(), f"error:{key}")
-            extra.append((f"error:{key}", display_name(info) if info else _("No permission to access the device"),
-                          _("No permission to access the device") if info else err, "dialog-warning-symbolic"))
+            extra.append((f"error:{key}", display_name(info) if info else err,
+                          _("No permission to access the device"), "dialog-warning-symbolic"))
         self.home.rebuild(list(sessions.values()), extra)
         self._extra = extra
         if self._selected not in sessions and self._selected not in {k for k, *_r in extra}:
@@ -349,11 +349,14 @@ class Window(Adw.ApplicationWindow):
             page.session.refresh()
 
     # ----------------------------------------------------------------- events
+    def toast(self, text: str) -> None:
+        self.toasts.add_toast(Adw.Toast(title=text, timeout=4))
+
     def on_change(self, session, key, value) -> None:
         page = self.pages.get(session.key)
         if key == "error":
             if value:
-                self.toasts.add_toast(Adw.Toast(title=str(value), timeout=4))
+                self.toast(str(value))
             return
         if page:
             page.apply(key, value)
