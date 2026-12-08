@@ -3,7 +3,7 @@ and their features, and the content on the right: the home cards or a device pag
 from __future__ import annotations
 
 import shutil
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Callable
 
 import gi
 
@@ -74,6 +74,7 @@ class Window(Adw.ApplicationWindow):
         self.set_hide_on_close(True)
         self.set_size_request(720, 560)
         self.pages: dict[str, DevicePage] = {}
+        self.extra_pages: dict[str, Gtk.Widget] = {}  # devices without a session: unsupported, no permission
         self._selected: str = "home"
         self._feature: dict[str, str] = {}
         self._expanded: set[str] = set()
@@ -155,22 +156,29 @@ class Window(Adw.ApplicationWindow):
         for info in self.app.manager.unsupported:
             if (info.vid, info.pid) in DETECTION_ONLY:
                 continue  # e.g. a headset charging over USB-C: the receiver is the device to control
-            key = f"unsupported:{info.usb_path or info.path}"
-            if self.stack.get_child_by_name(key) is None:
-                self.stack.add_named(self._unsupported_page(info), key)
+            # the id too: another device plugged into the same port gets its own page
+            key = f"unsupported:{info.usb_path or info.path}:{info.usb_id}"
+            self._add_extra(key, lambda info=info: self._unsupported_page(info))
             extra.append((key, display_name(info), _(self._unsupported_label(info)), "dialog-question-symbolic"))
         for key, err in self.app.manager.errors.items():
             info = self.app.manager.failed.get(key)
-            if self.stack.get_child_by_name(f"error:{key}") is None:
-                self.stack.add_named(self._permission_page(), f"error:{key}")
+            self._add_extra(f"error:{key}", self._permission_page)
             extra.append((f"error:{key}", display_name(info) if info else err,
                           _("No permission to access the device"), "dialog-warning-symbolic"))
+        listed = {k for k, *_r in extra}
+        for key in [k for k in self.extra_pages if k not in listed]:  # unplugged, or connected now
+            self.stack.remove(self.extra_pages.pop(key))
         self.home.rebuild(list(sessions.values()), extra)
         self._extra = extra
-        if self._selected not in sessions and self._selected not in {k for k, *_r in extra}:
+        if self._selected not in sessions and self._selected not in listed:
             self._selected = "home"
         self._fill_tree()
         self.stack.set_visible_child_name(self._selected)
+
+    def _add_extra(self, key: str, make: Callable[[], Gtk.Widget]) -> None:
+        if key not in self.extra_pages:
+            self.extra_pages[key] = make()
+            self.stack.add_named(self.extra_pages[key], key)
 
     def _fill_tree(self) -> None:
         self._rebuilding = True
