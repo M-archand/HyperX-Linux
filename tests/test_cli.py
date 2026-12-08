@@ -1,8 +1,13 @@
+import io
 import pathlib
 import unittest
+from contextlib import redirect_stderr
+from unittest import mock
 
+from hyperx_linux import cli
 from hyperx_linux import controls as C
 from hyperx_linux.cli import fmt, parse
+from hyperx_linux.hid import HidError
 from hyperx_linux.drivers.cloud3s import Cloud3SWireless
 from hyperx_linux.udev import rules
 
@@ -33,7 +38,52 @@ class Values(unittest.TestCase):
     def test_color(self):
         c = C.Color("color", "Color", C.Group.LIGHTING)
         self.assertEqual(parse(c, ["#ff8000"]), (255, 128, 0))
+        self.assertEqual(parse(c, ["255,", "128,", "0"]), (255, 128, 0))
         self.assertEqual(fmt(c, (255, 128, 0)), "#ff8000")
+
+    def test_bad_colors_are_refused(self):
+        c = C.Color("color", "Color", C.Group.LIGHTING)
+        for text in ("300,0,0", "1,2", "1,2,3,4", "-1,0,0", "#zz0000", "#fff", "red", "", "²,0,0"):
+            with self.subTest(text=text), self.assertRaises(SystemExit) as caught:
+                parse(c, [text])
+            self.assertIn("#rrggbb", str(caught.exception.code))
+
+    def test_numbers_are_checked(self):
+        for text in ("loud", "nan", "inf", ""):
+            with self.subTest(text=text), self.assertRaises(SystemExit) as caught:
+                parse(control("sidetone_level"), [text])
+            self.assertIn("give a number", str(caught.exception.code))
+        with self.assertRaises(SystemExit):
+            parse(control("eq"), ["x"] * 10)
+        with self.assertRaises(SystemExit):
+            parse(control("eq"), ["nan"] * 10)
+        recorder = C.Recorder("macro_record", "Record", C.Group.KEYS)
+        self.assertEqual(parse(recorder, []), 5.0)
+        for text in ("soon", "0", "-2"):
+            with self.subTest(text=text), self.assertRaises(SystemExit):
+                parse(recorder, [text])
+
+
+class Errors(unittest.TestCase):
+    def run_main(self, error):
+        with mock.patch.object(cli, "cmd_devices", side_effect=error), \
+                redirect_stderr(io.StringIO()) as err:
+            code = cli.main(["devices"])
+        return code, err.getvalue()
+
+    def test_device_and_value_errors_are_one_line(self):
+        for error, text in ((ValueError("unknown key 'foo'"), "error: unknown key 'foo'\n"),
+                            (HidError("no permission on /dev/hidraw5"), "error: no permission on /dev/hidraw5\n"),
+                            (KeyError("brightness"), "error: brightness\n")):
+            with self.subTest(error=error):
+                self.assertEqual(self.run_main(error), (1, text))
+
+    def test_ctrl_c_exits_quietly(self):
+        self.assertEqual(self.run_main(KeyboardInterrupt()), (130, ""))
+
+    def test_a_bug_keeps_its_traceback(self):
+        with self.assertRaises(TypeError):
+            self.run_main(TypeError("bug"))
 
 
 class Generated(unittest.TestCase):

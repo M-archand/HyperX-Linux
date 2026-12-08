@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import argparse
+import math
+import sys
 import time
 
 from . import __version__
@@ -81,6 +83,30 @@ def fmt(control: C.Control, value) -> str:
     return str(value)
 
 
+def number(text: str, usage: str) -> float:
+    try:
+        v = float(text)
+    except ValueError:
+        v = math.nan
+    if not math.isfinite(v):
+        raise SystemExit(usage)
+    return v
+
+
+def parse_color(text: str) -> tuple[int, int, int]:
+    """#rrggbb, rrggbb or r,g,b with each part 0-255."""
+    usage = "use #rrggbb or r,g,b with each part 0-255, e.g. #ff8000 or 255,128,0"
+    t = text.strip().lstrip("#")
+    if "," in t:
+        parts = [p.strip() for p in t.split(",")]
+        if len(parts) != 3 or not all(p.isascii() and p.isdigit() and int(p) <= 255 for p in parts):
+            raise SystemExit(usage)
+        return tuple(int(p) for p in parts)
+    if len(t) != 6 or any(ch not in "0123456789abcdefABCDEF" for ch in t):
+        raise SystemExit(usage)
+    return tuple(int(t[i:i + 2], 16) for i in (0, 2, 4))
+
+
 def parse(control: C.Control, args: list[str]):
     text = " ".join(args).strip()
     if isinstance(control, C.Toggle):
@@ -90,9 +116,10 @@ def parse(control: C.Control, args: list[str]):
             return False
         raise SystemExit("use on/off")
     if isinstance(control, C.Range):
-        v = float(text)
+        bounds = f"range is {control.min:g}..{control.max:g}"
+        v = number(text, f"give a number: {bounds}")
         if not control.min <= v <= control.max:
-            raise SystemExit(f"range is {control.min:g}..{control.max:g}")
+            raise SystemExit(bounds)
         return int(v) if float(control.step).is_integer() else v
     if isinstance(control, C.Choice):
         for value, label in control.options:
@@ -102,14 +129,14 @@ def parse(control: C.Control, args: list[str]):
             return int(text.rstrip("m")) * 60
         raise SystemExit("options: " + ", ".join(label for _v, label in control.options))
     if isinstance(control, C.Color):
-        t = text.lstrip("#")
-        if "," in t:
-            return tuple(int(x) for x in t.split(","))
-        return tuple(int(t[i:i + 2], 16) for i in (0, 2, 4))
+        return parse_color(text)
     if isinstance(control, C.Action):
         return None
     if isinstance(control, C.Recorder):
-        return float(text or 5)  # seconds to record
+        seconds = number(text or "5", "give how many seconds to record, e.g. 5")
+        if seconds <= 0:
+            raise SystemExit("give how many seconds to record, e.g. 5")
+        return seconds
     if isinstance(control, C.KeyRemap):
         # caps=esc fn+q=media:volume-up …; "key=default" removes one, "clear" removes all
         if text.lower() == "clear":
@@ -168,10 +195,11 @@ def parse(control: C.Control, args: list[str]):
         presets = {name.lower(): list(g) for name, g in control.presets}
         if text.lower() in presets:
             return presets[text.lower()]
-        gains = [float(x) for x in args]
+        usage = (f"give {len(control.bands_hz)} gains in dB or a preset: "
+                 + ", ".join(n for n, _g in control.presets))
+        gains = [number(x, usage) for x in args]
         if len(gains) != len(control.bands_hz):
-            raise SystemExit(f"give {len(control.bands_hz)} gains in dB or a preset: "
-                             + ", ".join(n for n, _g in control.presets))
+            raise SystemExit(usage)
         return [max(control.min_db, min(control.max_db, g)) for g in gains]
     raise SystemExit("this control is read-only")
 
@@ -357,9 +385,9 @@ def main(argv: list[str]) -> int:
     p.add_argument("--markdown", action="store_true")
     p.set_defaults(fn=cmd_devices)
     a = ap.parse_args(argv)
-    if a.cmd not in DEVICE_COMMANDS:
-        return a.fn(a)
     try:
+        if a.cmd not in DEVICE_COMMANDS:
+            return a.fn(a)
         with DeviceLock(f"hyperx-linux {a.cmd}"):
             return a.fn(a)
     except Busy as e:
@@ -367,6 +395,11 @@ def main(argv: list[str]) -> int:
             raise SystemExit("the HyperX Linux app is running and uses the devices: change settings there, "
                              "or quit it (tray menu → Quit) and run this again") from None
         raise SystemExit(f"{e} is using the devices: run this again when it ends") from None
+    except EXPECTED_ERRORS as e:  # the device or a value said no: a message, not a traceback (a bug keeps one)
+        print(f"error: {e.args[0] if isinstance(e, KeyError) and e.args else e}", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        return 130
 
 
 __all__ = ["COMMANDS", "DRIVERS", "main"]
