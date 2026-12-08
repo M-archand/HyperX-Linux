@@ -19,8 +19,8 @@ import subprocess
 import threading
 from typing import Callable
 
+from . import audio, keymap, uinput
 from . import controls as C
-from . import keymap, uinput
 
 EVIOCGRAB = 0x40044590
 EV_KEY = 0x01
@@ -84,6 +84,13 @@ LAST = C.Info("last_button", "Last button pressed", C.Group.BUTTONS,
               "Press the multi-function button once, twice and three times to see what each sends")
 
 
+def run_on_host(cmd: str) -> None:
+    """A "run:" action: the user's shell command, detached from the app. From the Flatpak it runs on the
+    host (flatpak-spawn --host), where the tools people bind to buttons (playerctl, notify-send, their
+    own scripts) are."""
+    subprocess.Popen(audio.host(["sh", "-c", cmd]), stdin=subprocess.DEVNULL, start_new_session=True)
+
+
 class ButtonMapper:
     def __init__(self, event_path: str, keys: set[int], notify: Callable[[str, object], None],
                  device_action: Callable[[str], None], device_actions=DEVICE_ACTIONS, run_command=None):
@@ -91,8 +98,7 @@ class ButtonMapper:
         self.keys = keys
         self._notify = notify
         self._device_action = device_action
-        self._run_command = run_command or (lambda cmd: subprocess.Popen(
-            ["sh", "-c", cmd], stdin=subprocess.DEVNULL, start_new_session=True))
+        self._run_command = run_command or run_on_host
         self.controls = (button_control(keys, device_actions), MACROS, LAST)
         self.values: dict[str, object] = {}
         self.remap: dict[str, str] = {}

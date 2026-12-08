@@ -42,6 +42,28 @@ def mapper(**kw):
     return m, calls, done
 
 
+class RunActions(unittest.TestCase):
+    def popen(self, flatpak_id):
+        with mock.patch.object(B.audio, "FLATPAK_ID", flatpak_id), mock.patch.object(B.subprocess, "Popen") as popen:
+            B.run_on_host("playerctl next")
+        args, kwargs = popen.call_args
+        self.assertEqual((kwargs["stdin"], kwargs["start_new_session"]), (B.subprocess.DEVNULL, True))
+        return args[0]
+
+    def test_installed_app_runs_the_shell_directly(self):
+        self.assertEqual(self.popen(None), ["sh", "-c", "playerctl next"])
+
+    def test_flatpak_runs_it_on_the_host(self):
+        # the sandbox has no playerctl, notify-send or the user's scripts
+        self.assertEqual(self.popen("io.github.gabrielroncari.HyperXLinux"),
+                         ["flatpak-spawn", "--host", "sh", "-c", "playerctl next"])
+
+    def test_it_is_the_default(self):
+        with mock.patch.object(B.subprocess, "Popen") as popen:
+            B.ButtonMapper("/nonexistent", {164}, lambda k, v: None, lambda name: None).perform("run: true")
+        self.assertEqual(popen.call_args.args[0][-3:], ["sh", "-c", "true"])
+
+
 class Buttons(unittest.TestCase):
     def test_capability_bitmap(self):
         # the Cloud III S's consumer control: mute, volume, next, play/pause, previous
