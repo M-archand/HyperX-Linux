@@ -14,7 +14,7 @@ from typing import Callable
 from . import audio, buttons
 from .config import Config
 from .controls import ButtonMap, Control, Equalizer, KeyColors, KeyRemap, MacroList, Recorder
-from .drivers import Driver, Kind, Support, find_driver
+from .drivers import Driver, Kind, Support, find_driver, is_hyperx
 from .hid import HidError, Node, NodeInfo, enumerate_nodes
 from .lock import APP, Busy, DeviceLock
 
@@ -29,7 +29,7 @@ PRIVATE_CONTROLS = (Recorder, MacroList, KeyRemap, KeyColors, ButtonMap)
 
 def discover() -> tuple[dict[str, tuple[NodeInfo, type[Driver]]], list[NodeInfo]]:
     """Supported devices by USB path, with the node their driver uses, and HyperX devices without a
-    driver (one node each)."""
+    driver (one node each; other HP devices share the vendor id and are left out)."""
     groups: dict[str, list[NodeInfo]] = {}
     for n in enumerate_nodes():
         groups.setdefault(n.usb_path or n.path, []).append(n)
@@ -38,7 +38,7 @@ def discover() -> tuple[dict[str, tuple[NodeInfo, type[Driver]]], list[NodeInfo]
         match = next(((n, d) for n in group for d in [find_driver(n)] if d), None)
         if match:
             found[key] = match
-        else:
+        elif is_hyperx(group[0]):
             other.append(group[0])
     return found, other
 

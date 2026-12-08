@@ -13,7 +13,7 @@ from collections import defaultdict
 
 from . import __version__
 from .log import log_path
-from .drivers import Support, find_driver, passive_note
+from .drivers import Support, find_driver, is_hyperx, passive_note
 from .hid import HidError, Node, enumerate_nodes
 
 
@@ -27,11 +27,17 @@ def report(probe: bool = False, skip_reads: str | None = None, app: dict | None 
     seen = app["devices"] if app else {}
     out = [f"## hyperx-linux diag\n\n- version: {__version__}\n- kernel: {platform.release()}\n{_environment()}"
            f"- app log: {log_path().replace(os.path.expanduser('~'), '~', 1)} (not included; attach it if the app showed an error)\n"]
-    groups = defaultdict(list)
+    groups, other_hp = defaultdict(list), {}
     for n in enumerate_nodes():
-        groups[n.usb_path or n.path].append(n)
+        if is_hyperx(n):
+            groups[n.usb_path or n.path].append(n)
+        else:
+            other_hp[n.usb_path or n.path] = n
     if not groups:
         out.append("No HyperX HID device found (vendor 0951 or 03f0).\n")
+    if other_hp:  # a new HyperX model with an unknown id and no "HyperX" in its name would be here
+        out.append("Other HP devices, left out (not HyperX by id or name): "
+                   + ", ".join(f"{n.name or 'unknown'} `{n.usb_id}`" for n in other_hp.values()) + "\n")
     for nodes in groups.values():
         first = nodes[0]
         bcd = f"{first.bcd_device:04x}" if first.bcd_device is not None else "?"

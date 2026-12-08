@@ -264,5 +264,49 @@ class Translations(unittest.TestCase):
                         self.assertIn(t, PT_BR, f"{d.__name__}: add a pt-BR translation in i18n.py")
 
 
+def hid_node(vid, pid, name, path="/dev/hidraw3", usb_path="1-2"):
+    from hyperx_linux.hid import NodeInfo, parse_descriptor
+    return NodeInfo(path, vid, pid, 3, name, 0, usb_path, 0x0100, parse_descriptor(b""), b"")
+
+
+class HpVendorTests(unittest.TestCase):
+    """0x03F0 is all of HP Inc: only HyperX devices are listed."""
+
+    def test_which_devices_count_as_hyperx(self):
+        from hyperx_linux.drivers import is_hyperx
+        cases = [
+            (0x0951, 0x9999, "Kingston something", True),  # every Kingston HID device here is HyperX
+            (0x03F0, 0x028E, "HP, Inc", True),  # in the catalog
+            (0x03F0, 0x1743, "HP, Inc", True),  # a driver's id the catalog doesn't have
+            (0x03F0, 0x9999, "HP, Inc HyperX Future Mouse", True),  # unknown id, named HyperX
+            (0x03F0, 0x9999, "HP, Inc HP 320K Keyboard", False),
+            (0x03F0, 0x9999, "", False),
+        ]
+        for vid, pid, name, expected in cases:
+            with self.subTest(pid=hex(pid), name=name):
+                self.assertIs(is_hyperx(hid_node(vid, pid, name)), expected)
+
+    def test_other_hp_devices_are_not_listed_as_unsupported(self):
+        from unittest import mock
+        from hyperx_linux import manager
+        future = hid_node(0x03F0, 0x9998, "HP, Inc HyperX Future Mouse", "/dev/hidraw3", "1-2")
+        keyboard = hid_node(0x03F0, 0x9999, "HP, Inc HP 320K Keyboard", "/dev/hidraw4", "1-3")
+        with mock.patch.object(manager, "enumerate_nodes", lambda: [future, keyboard]):
+            found, other = manager.discover()
+        self.assertEqual((found, other), ({}, [future]))
+
+    def test_diag_names_the_hp_devices_it_left_out(self):
+        from unittest import mock
+        from hyperx_linux import diag
+        future = hid_node(0x03F0, 0x9998, "HP, Inc HyperX Future Mouse", "/dev/hidraw3", "1-2")
+        keyboard = hid_node(0x03F0, 0x9999, "HP, Inc HP 320K Keyboard", "/dev/hidraw4", "1-3")
+        with mock.patch.object(diag, "enumerate_nodes", lambda: [future, keyboard]):
+            text = diag.report()
+        self.assertIn("### HP, Inc HyperX Future Mouse", text)
+        self.assertNotIn("### HP, Inc HP 320K Keyboard", text)
+        self.assertIn("Other HP devices, left out (not HyperX by id or name): HP, Inc HP 320K Keyboard `03f0:9999`",
+                      text)
+
+
 if __name__ == "__main__":
     unittest.main()

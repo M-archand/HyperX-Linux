@@ -19,7 +19,8 @@ from typing import Callable
 
 log = logging.getLogger(__name__)
 
-HYPERX_VIDS = (0x0951, 0x03F0)  # Kingston (older devices), HP (newer devices)
+HP_VID = 0x03F0  # all of HP Inc, not only HyperX: see drivers.is_hyperx()
+HYPERX_VIDS = (0x0951, HP_VID)  # Kingston (older devices), HP (newer devices)
 
 # ioctl numbers from <linux/hidraw.h>: _IOC(_IOC_READ|_IOC_WRITE, 'H', nr, len)
 _IOC_RW = 3

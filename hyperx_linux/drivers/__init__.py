@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from ..catalog import DETECTION_ONLY, is_firmware_mode, product
-from ..hid import NodeInfo
+from ..hid import HP_VID, NodeInfo
 from . import (cloud3s, headset_21, headset_66, headset_ffbb, headset_misc, keyboards, lighting, mouse_dseries,
                mouse_feature7, mouse_universal, ngenuity_kb)
 from .base import Driver, Kind, Support
@@ -15,6 +15,16 @@ DRIVERS: tuple[type[Driver], ...] = (
 
 DETECTION_NOTE = "Charging/firmware interface: use the receiver"
 FIRMWARE_NOTE = "Firmware update mode: not opened"
+
+
+def is_hyperx(info: NodeInfo) -> bool:
+    """HP's vendor id covers every HP device (keyboards, mice, docks): there, only ids that a driver or
+    the catalog knows, and devices named HyperX. Every Kingston HID device here is a HyperX one."""
+    if info.vid != HP_VID:
+        return True
+    ids = (info.vid, info.pid)
+    return (product(*ids) is not None or is_firmware_mode(*ids) or ids in DETECTION_ONLY
+            or any(d.match_ids(info) for d in DRIVERS) or "hyperx" in (info.name or "").lower())
 
 
 def passive_note(info: NodeInfo) -> str | None:
@@ -48,4 +58,5 @@ def known_ids() -> list[tuple[int, int, str, type[Driver]]]:
     return [(vid, pid, variant, d) for d in DRIVERS for vid, pid, variant in d.ids]
 
 
-__all__ = ["DRIVERS", "Driver", "Kind", "Support", "display_name", "find_driver", "known_ids", "passive_note"]
+__all__ = ["DRIVERS", "Driver", "Kind", "Support", "display_name", "find_driver", "is_hyperx", "known_ids",
+           "passive_note"]
