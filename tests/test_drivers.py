@@ -194,8 +194,8 @@ class Alpha2(unittest.TestCase):
                                    (0x50, 0x02): bytes.fromhex("5d0019006110")}))
         d = CloudAlpha2Wireless(node, Recorder())
         d.refresh()
-        self.assertEqual((d.values["sidetone"], d.values["sidetone_level"], d.values["chat_mix"], d.values["eq_preset"]),
-                         (True, 10, 1, 1))
+        v = d.values
+        self.assertEqual((v["sidetone"], v["sidetone_level"], v["chat_mix"], v["eq_preset"]), (True, 10, 1, 1))
         d.apply("chat_mix", -5)
         w = [p for p in node.written if p[:2] == b"\x60\x01"][-1]
         self.assertEqual(w[2:14], bytes.fromhex("011400000 10a00007b010d01".replace(" ", "")))

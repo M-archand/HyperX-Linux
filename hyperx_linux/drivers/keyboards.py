@@ -110,7 +110,7 @@ class AlloyEliteRGB(KeyboardLighting):
                 and info.descriptor.report_size("feature", 0x07) == 263)
 
     def send_frame(self, rgb):
-        for channel, value in zip((1, 2, 3), rgb):
+        for channel, value in zip((1, 2, 3), rgb, strict=True):
             p = bytearray(264)
             p[0:4] = bytes([0x07, 0x16, channel, 0xA0])
             for off in ELITE_KEY_OFFSETS:
@@ -121,7 +121,7 @@ class AlloyEliteRGB(KeyboardLighting):
             p = bytearray(264)
             p[0:4] = bytes([0x07, 0x16, 0x04, 0xA0])
             for offsets in ELITE_EXTENDED:
-                for off, value in zip(offsets, rgb):
+                for off, value in zip(offsets, rgb, strict=True):
                     p[off] = value
             self.node.set_feature(bytes(p))
 

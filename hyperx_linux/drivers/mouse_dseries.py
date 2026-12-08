@@ -170,7 +170,8 @@ def dseries_controls(lift_off: bool, battery: bool):
     ctrls += [
         Range("dpi", "DPI", Group.PERFORMANCE, "Current DPI stage", min=200, max=16000, step=50),
         Choice("dpi_stage", "DPI stage", Group.PERFORMANCE, options=tuple((i, str(i)) for i in range(1, 6))),
-        Choice("polling", "Polling rate", Group.PERFORMANCE, options=tuple((hz, f"{hz} Hz") for hz in POLLING.values())),
+        Choice("polling", "Polling rate", Group.PERFORMANCE,
+               options=tuple((hz, f"{hz} Hz") for hz in POLLING.values())),
     ]
     if lift_off:
         ctrls.append(Choice("lift_off", "Lift-off distance", Group.PERFORMANCE, options=((1, "1 mm"), (2, "2 mm"))))

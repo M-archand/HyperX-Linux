@@ -26,7 +26,8 @@ def report(probe: bool = False, skip_reads: str | None = None, app: dict | None 
     app: the running app's snapshot of its devices (lock.read_snapshot), shown in their place."""
     seen = app["devices"] if app else {}
     out = [f"## hyperx-linux diag\n\n- version: {__version__}\n- kernel: {platform.release()}\n{_environment()}"
-           f"- app log: {log_path().replace(os.path.expanduser('~'), '~', 1)} (not included; attach it if the app showed an error)\n"]
+           f"- app log: {log_path().replace(os.path.expanduser('~'), '~', 1)} "
+           "(not included; attach it if the app showed an error)\n"]
     groups, other_hp = defaultdict(list), {}
     for n in enumerate_nodes():
         if is_hyperx(n):

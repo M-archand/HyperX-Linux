@@ -96,7 +96,7 @@ def dim(rgb, k: float) -> RGB:
 
 def mix(a, b, f: float) -> RGB:
     f = max(0.0, min(1.0, f))
-    return tuple(round(x + (y - x) * f) for x, y in zip(a, b))
+    return tuple(round(x + (y - x) * f) for x, y in zip(a, b, strict=True))
 
 
 def random_color(rng: random.Random) -> RGB:

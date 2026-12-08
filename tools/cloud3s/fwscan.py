@@ -49,8 +49,9 @@ def main(path):
     want = {0x0E06: "ANC (0x0E06)", 0x0E00: "DSP realtime base", 0x0A00: "NVKEY read", 0x1C00: "FOTA",
             0x0403: "storage read", 0x0301: "SDK ver", 0x0F92: "log"}
     found = {k: [] for k in want}
+    immediate = ("movw", "mov", "cmp", "movs", "cmp.w", "mov.w", "sub.w", "subw", "addw")
     for ins in md.disasm(data, BASE):
-        if ins.mnemonic in ("movw", "mov", "cmp", "movs", "cmp.w", "mov.w", "sub.w", "subw", "addw") and "#" in ins.op_str:
+        if ins.mnemonic in immediate and "#" in ins.op_str:
             try:
                 imm = int(ins.op_str.split("#")[-1], 0)
             except ValueError:

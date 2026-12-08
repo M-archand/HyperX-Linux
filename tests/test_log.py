@@ -66,7 +66,8 @@ class SetupTests(unittest.TestCase):
         t.start()
         t.join()
         text = self.text()
-        self.assertIn("CRITICAL [session-/dev/hidraw7] hyperx_linux: uncaught exception in thread session-/dev/hidraw7", text)
+        self.assertIn("CRITICAL [session-/dev/hidraw7] hyperx_linux: "
+                      "uncaught exception in thread session-/dev/hidraw7", text)
         self.assertIn("ZeroDivisionError", text)
 
     def test_uncaught_main_thread_exception_is_logged(self):

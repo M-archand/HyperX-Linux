@@ -16,6 +16,12 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: python -m unittest -v
       - run: python -m hyperx_linux udev-rules
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # rules in pyproject.toml [tool.ruff]; pinned so a new ruff release can't fail CI unannounced
+      - run: pipx run ruff==0.17.6 check --output-format=github .
   installer:
     runs-on: ubuntu-latest
     steps:

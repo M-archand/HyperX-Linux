@@ -59,7 +59,7 @@ MOUSE = ("left", "right", "middle", "back", "forward", "wheel-up", "wheel-down",
 MOUSE_BUTTONS = {"left": 0x01, "right": 0x02, "middle": 0x04, "back": 0x08, "forward": 0x10}
 
 # US layout: character -> (key, shifted)
-_SHIFTED = dict(zip('!@#$%^&*()_+{}|:"~<>?', "1234567890-=[]\\;'`,./"))
+_SHIFTED = dict(zip('!@#$%^&*()_+{}|:"~<>?', "1234567890-=[]\\;'`,./", strict=True))
 
 
 def key_usage(name: str) -> int:

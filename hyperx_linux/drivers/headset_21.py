@@ -119,7 +119,7 @@ FLIGHT_CHARGING_MV = 0x1014  # >= while on the cable; sources disagree on the ex
 def flight_percent(mv: int) -> int:
     if mv <= FLIGHT_CURVE[0][0]:
         return 0
-    for (v0, p0), (v1, p1) in zip(FLIGHT_CURVE, FLIGHT_CURVE[1:]):
+    for (v0, p0), (v1, p1) in zip(FLIGHT_CURVE, FLIGHT_CURVE[1:], strict=False):
         if mv <= v1:
             return round(p0 + (p1 - p0) * (mv - v0) / (v1 - v0))
     return 100

@@ -101,7 +101,7 @@ class Udev(unittest.TestCase):
 
     def test_rules_cover_every_id(self):
         text = rules()
-        for vid, pid, _v in Cloud3SWireless.ids:
+        for _vid, pid, _v in Cloud3SWireless.ids:
             self.assertIn(f'ATTRS{{idProduct}}=="{pid:04x}"', text)
         self.assertIn('TAG+="uaccess"', text)
 

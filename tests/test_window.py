@@ -109,8 +109,7 @@ class ControlRows(unittest.TestCase):
             if type(c) not in W.BUILDERS:
                 continue  # battery and equalizer have their own widgets on the device page
             with self.subTest(control=c.id, kind=type(c).__name__):
-                sent = []
-                row, update = W.BUILDERS[type(c)](c, W.Guard(), lambda *a: sent.append(a), W.ScrollPassthrough())
+                row, update = W.BUILDERS[type(c)](c, W.Guard(), lambda *a: None, W.ScrollPassthrough())
                 self.assertIsInstance(row, Gtk.Widget)
                 update(self.sample(c))
                 built.add(type(c))

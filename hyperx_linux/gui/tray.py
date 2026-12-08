@@ -28,8 +28,10 @@ SNI_XML = """
   <property name="Menu" type="o" access="read"/>
   <method name="ContextMenu"><arg name="x" type="i" direction="in"/><arg name="y" type="i" direction="in"/></method>
   <method name="Activate"><arg name="x" type="i" direction="in"/><arg name="y" type="i" direction="in"/></method>
-  <method name="SecondaryActivate"><arg name="x" type="i" direction="in"/><arg name="y" type="i" direction="in"/></method>
-  <method name="Scroll"><arg name="delta" type="i" direction="in"/><arg name="orientation" type="s" direction="in"/></method>
+  <method name="SecondaryActivate">
+    <arg name="x" type="i" direction="in"/><arg name="y" type="i" direction="in"/></method>
+  <method name="Scroll">
+    <arg name="delta" type="i" direction="in"/><arg name="orientation" type="s" direction="in"/></method>
   <signal name="NewTitle"/>
   <signal name="NewIcon"/>
   <signal name="NewToolTip"/>
@@ -232,7 +234,7 @@ class Tray:
             count[base] = count.get(base, 0) + 1
             key = base if count[base] == 1 else f"{base}#{count[base]}"
             ids.append(self._ids.setdefault(key, len(self._ids) + 1))
-        self._by_id = dict(zip(ids, self.items))
+        self._by_id = dict(zip(ids, self.items, strict=True))
 
     def _layout(self) -> GLib.Variant:
         root = {"children-display": GLib.Variant("s", "submenu")}

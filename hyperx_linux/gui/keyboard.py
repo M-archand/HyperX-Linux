@@ -460,7 +460,7 @@ def lights_panel(ctx, ctrls: list[C.Control], preview: KeyboardPreview) -> tuple
     for cid in ("effect", "color", "color2", "speed", "direction"):
         if cid in by_id:
             effect_rows[cid] = ctx.build(by_id[cid])
-    from .page import rows_list, section  # noqa: PLC0415 (page imports this module)
+    from .page import rows_list, section  # here: page imports this module
 
     current_effect = {"id": "static"}
 
@@ -526,12 +526,13 @@ def lights_panel(ctx, ctrls: list[C.Control], preview: KeyboardPreview) -> tuple
 
         quick_items = [(_("All"), lambda: paint({k[0] for k in preview.canvas.keys}))]
         for label, ids in QUICK:
-            quick_items.append((_(label), lambda ids=ids: paint({k for k in ids if k in {x[0] for x in preview.canvas.keys}})))
+            quick_items.append((_(label), lambda ids=ids: paint({k for k in ids
+                                                                 if k in {x[0] for x in preview.canvas.keys}})))
         pill = _pill(quick_items)
         quick_buttons = [w for w in _children(pill) if isinstance(w, Gtk.Button)]
 
         def hide_missing(present):
-            for button, (label, ids) in zip(quick_buttons[1:], QUICK):
+            for button, (_label, ids) in zip(quick_buttons[1:], QUICK, strict=False):
                 button.set_visible(set(ids) <= present)
         preview.layout_listeners.append(hide_missing)
         hide_missing({k[0] for k in preview.canvas.keys})
@@ -566,8 +567,8 @@ def _keycap(label: str, tooltip: str, on_click, wide: bool = False) -> Gtk.Butto
 def keys_panel(ctx, ctrls: list[C.Control], preview: KeyboardPreview) -> Gtk.Widget:
     """Assignments: categories on the left, keycaps of the chosen category on the right; the key is
     picked on the drawing (and the layer above it), like NGENUITY's Keys tab."""
-    from .page import rows_list, section  # noqa: PLC0415
-    from .widgets import action_label  # noqa: PLC0415
+    from .page import rows_list, section  # here: page imports this module
+    from .widgets import action_label
     by_id = {c.id: c for c in ctrls}
     remap = next(c for c in ctrls if isinstance(c, C.KeyRemap))
     remappable = {k for k, _l in remap.keys}
@@ -634,7 +635,7 @@ def keys_panel(ctx, ctrls: list[C.Control], preview: KeyboardPreview) -> Gtk.Wid
 
     def filter_keys(_e):
         text = search.get_text().strip().lower()
-        for child, (k, label, tip) in zip(_children(key_flow), key_items):
+        for child, (k, label, tip) in zip(_children(key_flow), key_items, strict=False):
             child.set_visible(not text or text in k or text in label.lower() or text in tip.lower())
     search.connect("search-changed", filter_keys)
     pages.add_named(key_page, "keys")

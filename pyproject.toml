@@ -37,3 +37,15 @@ include = ["hyperx_linux*"]
 
 [tool.setuptools.package-data]
 hyperx_linux = ["data/hrtf-mit-kemar/*", "data/fonts/*"]
+
+[tool.ruff]
+line-length = 120  # target-version comes from requires-python
+
+[tool.ruff.lint]
+# pycodestyle, pyflakes and bugbear: style slips and simple bugs; RUF100 drops noqa comments that no
+# longer silence anything. CI runs `ruff check` (.github/workflows/tests.yml)
+select = ["E", "W", "F", "B", "RUF100"]
+
+[tool.ruff.lint.per-file-ignores]
+# the translation table keeps each entry whole, so a string is found by grepping for it
+"hyperx_linux/i18n.py" = ["E501"]

@@ -78,7 +78,7 @@ Then:
 3. add tests with `tests/fakes.FakeNode`, which records what the driver writes and answers like the
    device would (see `tests/test_cloud3s.py`);
 4. document the protocol in `docs/devices/<device>.md`;
-5. run `python3 -m unittest`.
+5. run `python3 -m unittest` and `ruff check .`.
 
 ### Transport helpers (`hyperx_linux/hid.py`)
 
@@ -108,4 +108,5 @@ language and its prefix to `LANGS`.
 ## Code style
 
 Standard library only for the core (`hid`, `drivers`, `manager`, `cli`); PyGObject for the GUI.
-Run `python3 -m unittest` before sending a pull request.
+Run `python3 -m unittest` and `ruff check .` (rules in `pyproject.toml`; `pipx run ruff check .` without
+installing it) before sending a pull request.

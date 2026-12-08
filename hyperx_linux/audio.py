@@ -36,7 +36,8 @@ FLATPAK_ID = os.environ.get("FLATPAK_ID") if os.path.exists("/.flatpak-info") el
 PACKAGED_HRIRS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "hrtf-mit-kemar")
 _RUN = os.environ.get("XDG_RUNTIME_DIR") or f"/tmp/hyperx-linux-{os.getuid()}"
 # both visible to the host under the same path, also from the Flatpak
-RUNTIME_DIR = os.path.join(_RUN, "app", FLATPAK_ID, "hyperx-linux") if FLATPAK_ID else os.path.join(_RUN, "hyperx-linux")
+RUNTIME_DIR = (os.path.join(_RUN, "app", FLATPAK_ID, "hyperx-linux") if FLATPAK_ID
+               else os.path.join(_RUN, "hyperx-linux"))
 CACHE_DIR = os.path.join(os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"), "hyperx-linux")
 HRIR_DIR = os.path.join(CACHE_DIR, "hrtf-mit-kemar") if FLATPAK_ID else PACKAGED_HRIRS  # /app isn't on the host
 
@@ -107,7 +108,8 @@ def _first_existing(patterns: list[str]) -> str | None:
 
 def _lib_patterns(name: str, file: str) -> list[str]:
     prefixes = ("/usr/lib", "/usr/lib64", "/usr/local/lib", "/usr/local/lib64", "/run/current-system/sw/lib")
-    return [f"{p}{sub}/{name}/{file}" for p in prefixes for sub in ("", "/*")] + [f"{os.path.expanduser('~')}/.{name}/{file}"]
+    home = os.path.expanduser("~")
+    return [f"{p}{sub}/{name}/{file}" for p in prefixes for sub in ("", "/*")] + [f"{home}/.{name}/{file}"]
 
 
 def find_rnnoise() -> str | None:
@@ -321,7 +323,7 @@ def mic_graph(m: MicSettings, rnnoise: str | None = None) -> dict | None:
     if not nodes:
         return None
     links = [{"output": f"{a['name']}:{a_out}", "input": f"{b['name']}:{b_in}"}
-             for (a, _ai, a_out), (b, b_in, _bo) in zip(nodes, nodes[1:])]
+             for (a, _ai, a_out), (b, b_in, _bo) in zip(nodes, nodes[1:], strict=False)]
     first, last = nodes[0], nodes[-1]
     return {"nodes": [n for n, _i, _o in nodes], "links": links,
             "inputs": [f"{first[0]['name']}:{first[1]}"], "outputs": [f"{last[0]['name']}:{last[2]}"]}

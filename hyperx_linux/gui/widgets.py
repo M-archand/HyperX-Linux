@@ -234,7 +234,7 @@ def equalizer(c: C.Equalizer, guard: Guard, set_: Setter, sp: ScrollPassthrough,
 
     def set_scales(values):
         with guard:
-            for s, g in zip(scales, values):
+            for s, g in zip(scales, values, strict=False):
                 s.set_value(g)
 
     def mark(name, changed_by_user):
@@ -368,7 +368,8 @@ def key_remap(c: C.KeyRemap, _guard: Guard, set_: Setter, _sp):
             r = Adw.ActionRow(title=_(keymap.key_label(k)), subtitle="→ " + action_label(current[k]))
             remove = Gtk.Button(icon_name="user-trash-symbolic", tooltip_text=_("Remove"),
                                 valign=Gtk.Align.CENTER, css_classes=["flat"])
-            remove.connect("clicked", lambda _b, k=k: set_(c.id, {kk: v for kk, v in current.items() if kk != k}, False))
+            remove.connect("clicked",
+                           lambda _b, k=k: set_(c.id, {kk: v for kk, v in current.items() if kk != k}, False))
             r.add_suffix(remove)
             row.add_row(r)
             shown.append(r)
@@ -430,7 +431,8 @@ def button_map(c: C.ButtonMap, guard: Guard, set_: Setter, _sp):
         cmd_row = Adw.ActionRow(title=_("Command"), visible=False)
         cmd = Gtk.Entry(placeholder_text="playerctl next", hexpand=True, valign=Gtk.Align.CENTER)
         save = Gtk.Button(label=_("Save"), valign=Gtk.Align.CENTER, css_classes=["suggested-action"])
-        save.connect("clicked", lambda _b, b=button, e=cmd: e.get_text().strip() and send(b, RUN + e.get_text().strip()))
+        save.connect("clicked",
+                     lambda _b, b=button, e=cmd: e.get_text().strip() and send(b, RUN + e.get_text().strip()))
         cmd.connect("activate", lambda e, b=button: e.get_text().strip() and send(b, RUN + e.get_text().strip()))
         cmd_row.add_suffix(cmd)
         cmd_row.add_suffix(save)
@@ -469,7 +471,7 @@ def button_map(c: C.ButtonMap, guard: Guard, set_: Setter, _sp):
         nonlocal choices
         choices = make_choices(names)
         with guard:
-            for dd, model, _r, _e in entries.values():
+            for _dd, model, _r, _e in entries.values():
                 model.splice(0, model.get_n_items(), [label for _v, label in choices])
         show()
 
@@ -578,7 +580,8 @@ def macro_list(c: C.MacroList, _guard: Guard, set_: Setter, _sp):
             r.connect("activated", lambda _r, t=title: edit(t))
             remove = Gtk.Button(icon_name="user-trash-symbolic", tooltip_text=_("Remove"),
                                 valign=Gtk.Align.CENTER, css_classes=["flat"])
-            remove.connect("clicked", lambda _b, t=title: set_(c.id, {k: v for k, v in current.items() if k != t}, False))
+            remove.connect("clicked",
+                           lambda _b, t=title: set_(c.id, {k: v for k, v in current.items() if k != t}, False))
             r.add_suffix(remove)
             row.add_row(r)
             shown.append(r)

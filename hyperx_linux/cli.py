@@ -43,12 +43,12 @@ def pick(selector: str | None) -> Device:
     try:
         dev = Device(info, d)
     except HidError as e:
-        raise SystemExit(str(e))
+        raise SystemExit(str(e)) from None
     try:
         dev.driver.refresh()
     except EXPECTED_ERRORS as e:
         dev.close()
-        raise SystemExit(f"{dev.name}: reading it failed: {e}")
+        raise SystemExit(f"{dev.name}: reading it failed: {e}") from None
     return dev
 
 

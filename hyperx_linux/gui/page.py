@@ -167,9 +167,9 @@ class DevicePage(Gtk.Box):
             self.preview_stack.add_named(self.keyboard, "main")
         else:
             self.preview_stack.add_named(self._art_preview(), "main")
-        self.preview_stack.add_named(self._state_page(_("Device off or out of range"),
-                                                      _("The receiver is connected. Turn the device on or bring it closer.")),
-                                     "offline")
+        offline = self._state_page(_("Device off or out of range"),
+                                   _("The receiver is connected. Turn the device on or bring it closer."))
+        self.preview_stack.add_named(offline, "offline")
         self.preview_stack.add_named(self._state_page(_("Reading…"), ""), "loading")
         self.append(self.preview_stack)
 
@@ -259,7 +259,8 @@ class DevicePage(Gtk.Box):
                    Support.EXPERIMENTAL: _("Experimental: not confirmed on real hardware")}[s.support]
         for title, value in (
             ("Model", s.name + (f" · {s.variant}" if s.variant else "")),
-            ("USB", f"{s.info.usb_id} · {s.info.path}" + (f" · if {s.info.interface}" if s.info.interface is not None else "")),
+            ("USB", f"{s.info.usb_id} · {s.info.path}"
+                    + (f" · if {s.info.interface}" if s.info.interface is not None else "")),
             ("Firmware", f"{s.info.bcd_device >> 8:x}.{s.info.bcd_device & 0xFF:02x}" if s.info.bcd_device else "—"),
             ("Driver", support),
         ):
@@ -268,7 +269,8 @@ class DevicePage(Gtk.Box):
 
     def _wire(self) -> None:
         """Macros can be given to keys and buttons; drawings follow the layout the keyboard reports."""
-        macro_rows = [self.rows[c.id] for c in self.session.controls if isinstance(c, C.MacroList) and c.id in self.rows]
+        macro_rows = [self.rows[c.id] for c in self.session.controls
+                      if isinstance(c, C.MacroList) and c.id in self.rows]
         for target in (r for r in self.rows.values() if hasattr(r, "set_macros")):
             for m in macro_rows:
                 m.on_change.append(target.set_macros)

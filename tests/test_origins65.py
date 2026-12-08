@@ -4,10 +4,10 @@ import unittest.mock
 
 from hyperx_linux import effects as fx
 from hyperx_linux.drivers import ngenuity_kb as O
-
-ANSI = O.layouts("origins65")["ansi"]
 from hyperx_linux.keymap import MacroEvent, parse_macro
 from tests.fakes import FakeNode, Recorder
+
+ANSI = O.layouts("origins65")["ansi"]
 
 INFO = bytes.fromhex("0040000000300000" "00f0030000" "8f03000000" "0421" + "00" * 5 + "39").ljust(65, b"\0")
 PROFILE = bytes(13) + b"\xff\x00\x00\xff\xff\xff\xff"  # report id + 64 bytes: brightness 255, no Fn lock
@@ -168,7 +168,9 @@ class Lighting(unittest.TestCase):
         self.assertTrue(drv.streaming)
         drv.keepalive()
         w, h = (next(k for k in drv.layout if k.id == i) for i in ("w", "h"))
-        packet = lambda led: node.features[1 + led // 16][1 + 4 * (led % 16):5 + 4 * (led % 16)]
+
+        def packet(led):
+            return node.features[1 + led // 16][1 + 4 * (led % 16):5 + 4 * (led % 16)]
         self.assertEqual((packet(w.led), packet(h.led)), (bytes([0x81, 0, 255, 0]), bytes([0x81, 255, 0, 0])))
         self.assertEqual(drv.values["key_colors"]["w"], "#00ff00")
 
@@ -236,7 +238,9 @@ class Lighting(unittest.TestCase):
     def test_a_still_picture_is_refreshed_not_streamed(self):
         drv, node = keyboard()
         now = [100.0]
-        frames = lambda: sum(1 for f in node.features if f[1:3] == bytes([0x04, O.CMD_DIRECT]))
+
+        def frames():
+            return sum(1 for f in node.features if f[1:3] == bytes([0x04, O.CMD_DIRECT]))
         with unittest.mock.patch.object(O.time, "monotonic", lambda: now[0]):
             drv.apply("color", (200, 0, 0))
             self.assertEqual(drv.keepalive_seconds, O.FRAME_SECONDS)  # just changed: follows a dragged colour

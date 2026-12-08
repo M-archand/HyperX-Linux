@@ -157,7 +157,8 @@ class CloudAlpha2Wireless(UniversalDevice):
         Toggle("sidetone", "Microphone monitoring", Group.MICROPHONE, "Hear your own voice (sidetone)"),
         Range("sidetone_level", "Monitoring volume", Group.MICROPHONE, min=0, max=20, step=1),
         Range("chat_mix", "Game / chat balance", Group.AUDIO, "−5 all game, +5 all chat", min=-5, max=5, step=1),
-        Choice("eq_preset", "Equalizer preset", Group.AUDIO, options=((1, "Preset 1"), (2, "Preset 2"), (3, "Preset 3"))),
+        Choice("eq_preset", "Equalizer preset", Group.AUDIO,
+               options=((1, "Preset 1"), (2, "Preset 2"), (3, "Preset 3"))),
     )
     sources = ("https://github.com/Sapd/HeadsetControl/pull/590", "https://github.com/Dasio/HeadsetAutoSwitch")
 

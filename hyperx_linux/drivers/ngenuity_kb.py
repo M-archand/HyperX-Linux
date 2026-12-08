@@ -208,7 +208,8 @@ def drawn_keys(keys: tuple[Key, ...]) -> tuple[tuple[str, int, int, int, int], .
         parts = [k] + [m for m in keys if m.id in ZONES.get(k.id, ())]
         left, right = min(p.x - p.w / 2 for p in parts), max(p.x + p.w / 2 for p in parts)
         top, bottom = min(p.y - p.h / 2 for p in parts), max(p.y + p.h / 2 for p in parts)
-        out.append((k.id, round((left + right) / 2), round((top + bottom) / 2), round(right - left), round(bottom - top)))
+        out.append((k.id, round((left + right) / 2), round((top + bottom) / 2),
+                    round(right - left), round(bottom - top)))
     return tuple(out)
 
 
