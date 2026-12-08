@@ -107,11 +107,11 @@ install_deps() {
         say "Install these with your package manager, then run this again:"; deps_hint; return 0
     fi
     say "Installing dependencies: $cmd"
-    if ! as_root $cmd </dev/null; then
-        case "$cmd" in   # a fresh system may not have downloaded the package lists yet
-            apt-get*) as_root apt-get update </dev/null && as_root $cmd </dev/null || true ;;
-        esac
-    fi
+    if as_root $cmd </dev/null; then return 0; fi
+    case "$cmd" in   # a fresh system may not have downloaded the package lists yet
+        apt-get*) if as_root apt-get update </dev/null && as_root $cmd </dev/null; then return 0; fi ;;
+    esac
+    say "Couldn't install the dependencies: see the package manager's errors above."
 }
 
 # The code being installed decides, as the app does for its "Update permissions" button: uaccess or a
@@ -175,7 +175,12 @@ main() {
     fetch_source "$@"
     if [ -n "$want_deps" ] && [ -z "$rules_only" ]; then install_deps; fi
     if ! python_ok; then
-        say "Python 3.12 or newer is required (or use the Flatpak, see the README)."; exit 1
+        if command -v python3 >/dev/null 2>&1; then
+            say "Python 3.12 or newer is required, found $(python3 -V 2>&1) (or use the Flatpak, see the README)."
+        else
+            say "Python 3 is not installed (or use the Flatpak, see the README)."
+        fi
+        exit 1
     fi
     if [ -n "$rules_only" ]; then install_rules; return 0; fi
     if ! gui_ok; then
