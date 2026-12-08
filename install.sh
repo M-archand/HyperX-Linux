@@ -23,8 +23,7 @@ DOWNLOADED="$DATA/hyperx-linux/app"
 APPS="$DATA/applications"
 ICON="$DATA/icons/hicolor/scalable/apps/$APP_ID.svg"
 AUTOSTART="${XDG_CONFIG_HOME:-$HOME/.config}/autostart"
-RULE=/etc/udev/rules.d/70-hyperx-linux.rules
-GROUP=hyperx
+RULE=/etc/udev/rules.d/70-hyperx-linux.rules   # udev.RULES_PATH; also needed by --uninstall, before any download
 ME=$(id -un)
 SRC=$(cd "$(dirname "$0")" && pwd)
 
@@ -115,16 +114,11 @@ install_deps() {
     fi
 }
 
-# TAG+="uaccess" needs a seat manager (logind, or elogind on eudev systems) and the rule that turns
-# the tag into permissions (73-seat-late.rules, from systemd or elogind); otherwise use a group
-uaccess_works() {
-    [ -d /run/systemd/seats ] || return 1
-    for f in /etc/udev/rules.d/73-seat-late.rules /usr/lib/udev/rules.d/73-seat-late.rules \
-             /lib/udev/rules.d/73-seat-late.rules; do
-        if grep -q uaccess "$f" 2>/dev/null; then return 0; fi
-    done
-    return 1
-}
+# The code being installed decides, as the app does for its "Update permissions" button: uaccess or a
+# group, the rules for this system and the root script that installs them (hyperx_linux/udev.py)
+hx() { PYTHONPATH="$SRC" python3 -m hyperx_linux "$@"; }
+
+in_group() { id -nG "$ME" | tr ' ' '\n' | grep -qx "$1"; }
 
 install_rules() {
     if [ -e /etc/NIXOS ]; then
@@ -137,27 +131,17 @@ install_rules() {
         say "or run hyperx-linux as root. See the README."
         return 0
     fi
-    if uaccess_works; then
-        rules=$(PYTHONPATH="$SRC" python3 -m hyperx_linux udev-rules)
-    else
-        say "No systemd-logind: access goes through the \"$GROUP\" group."
-        rules=$(PYTHONPATH="$SRC" python3 -m hyperx_linux udev-rules --group "$GROUP")
-        if ! getent group "$GROUP" >/dev/null 2>&1; then
-            if command -v groupadd >/dev/null 2>&1; then as_root groupadd -r "$GROUP"
-            else as_root addgroup -S "$GROUP"; fi
-        fi
-        if ! id -nG "$ME" | tr ' ' '\n' | grep -qx "$GROUP"; then
-            if command -v usermod >/dev/null 2>&1; then as_root usermod -aG "$GROUP" "$ME"
-            else as_root addgroup "$ME" "$GROUP"; fi
-            say "Added $ME to \"$GROUP\": log out and back in for it to take effect."
-        fi
+    group=$(hx udev-group)
+    rules=$(hx udev-rules ${group:+--group "$group"})
+    if [ -n "$group" ]; then say "No systemd-logind: access goes through the \"$group\" group."; fi
+    if [ "$(cat "$RULE" 2>/dev/null)" = "$rules" ] && { [ -z "$group" ] || in_group "$group"; }; then
+        return 0
     fi
-    if [ "$(cat "$RULE" 2>/dev/null)" != "$rules" ]; then
-        say "Installing udev rules…"
-        printf '%s\n' "$rules" | as_root tee "$RULE" >/dev/null
-        as_root udevadm control --reload-rules
-        as_root udevadm trigger --action=change --subsystem-match=hidraw --subsystem-match=input --subsystem-match=misc
-    fi
+    joining=
+    if [ -n "$group" ] && ! in_group "$group"; then joining=1; fi
+    say "Installing udev rules…"
+    printf '%s\n' "$rules" | as_root sh -c "$(hx udev-root-script)" sh "$ME"
+    if [ -n "$joining" ]; then say "Added $ME to \"$group\": log out and back in for it to take effect."; fi
 }
 
 desktop_entry() {

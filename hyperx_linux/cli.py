@@ -16,9 +16,13 @@ from .drivers.ngenuity_kb import parse_hex
 from .hid import HidError
 from .lock import APP, Busy, DeviceLock, read_snapshot
 from .manager import EXPECTED_ERRORS, Device, discover
+from .udev import root_script, system_group
 
 COMMANDS = {"list", "status", "get", "set", "listen", "diag", "udev-rules", "devices"}
 DEVICE_COMMANDS = {"status", "get", "set", "listen"}  # open devices: not while the app or another command does
+# for install.sh, so it makes the same decisions as the app: not in --help
+HIDDEN = {"udev-group": lambda: system_group() or "", "udev-root-script": lambda: root_script()}
+COMMANDS |= set(HIDDEN)
 
 
 def pick(selector: str | None) -> Device:
@@ -395,6 +399,9 @@ def main(argv: list[str]) -> int:
     p = sub.add_parser("devices", help="table of supported models")
     p.add_argument("--markdown", action="store_true")
     p.set_defaults(fn=cmd_devices)
+    if argv[:1] and argv[0] in HIDDEN:
+        print(HIDDEN[argv[0]]())
+        return 0
     a = ap.parse_args(argv)
     try:
         if a.cmd not in DEVICE_COMMANDS:

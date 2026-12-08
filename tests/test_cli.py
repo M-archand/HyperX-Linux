@@ -1,7 +1,7 @@
 import io
 import pathlib
 import unittest
-from contextlib import redirect_stderr
+from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 
 from hyperx_linux import cli
@@ -135,6 +135,38 @@ class Udev(unittest.TestCase):
         if "verify" in r.stderr and "nknown" in r.stderr:
             self.skipTest("udevadm without verify (systemd < 254)")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_root_script_follows_the_system(self):
+        from hyperx_linux import udev
+        with mock.patch.object(udev, "uaccess_supported", lambda: True):
+            self.assertIsNone(udev.system_group())
+            self.assertNotIn("addgroup", udev.root_script())
+        with mock.patch.object(udev, "uaccess_supported", lambda: False):
+            self.assertEqual(udev.system_group(), "hyperx")
+            script = udev.root_script()
+        self.assertIn('grep -qx hyperx || if command -v usermod', script)  # only users not in it yet
+        self.assertTrue(script.endswith(f"udevadm trigger {udev.TRIGGER}"))
+
+    def test_hidden_commands_for_install_sh(self):
+        from hyperx_linux import udev
+        for uaccess, group in ((True, "\n"), (False, "hyperx\n")):
+            with mock.patch.object(udev, "uaccess_supported", lambda u=uaccess: u), \
+                    redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(cli.main(["udev-group"]), 0)
+                self.assertEqual(cli.main(["udev-root-script"]), 0)
+                self.assertEqual(out.getvalue(), group + udev.root_script() + "\n")
+        with redirect_stdout(io.StringIO()) as out, self.assertRaises(SystemExit):
+            cli.main(["--help"])
+        self.assertNotIn("udev-root-script", out.getvalue())
+
+    def test_install_sh_asks_python_instead_of_repeating_it(self):
+        from hyperx_linux import APP_ID
+        from hyperx_linux.udev import RULES_PATH
+        text = (pathlib.Path(__file__).parent.parent / "install.sh").read_text()
+        for duplicate in ("73-seat-late", "subsystem-match", "groupadd", "usermod", "/run/systemd/seats"):
+            self.assertNotIn(duplicate, text, "install.sh should get this from hyperx_linux.udev")
+        self.assertIn(f"\nRULE={RULES_PATH} ", text)  # kept for --uninstall, which runs before any download
+        self.assertIn(f'\nAPP_ID="{APP_ID}"\n', text)
 
     def test_install_command(self):
         from hyperx_linux import APP_ID

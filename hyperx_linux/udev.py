@@ -91,14 +91,24 @@ def uaccess_supported() -> bool:
     return False
 
 
+def system_group() -> str | None:
+    """The group that grants access on this system: None where uaccess works (logind or elogind)."""
+    return None if uaccess_supported() else GROUP
+
+
 def root_script() -> str:
-    """sh script run as root (pkexec): rules from stdin; "$1" is the user to add to the group, if any."""
+    """sh script run as root, by the app (pkexec) and by install.sh: the rules from stdin; "$1" is the
+    user to add to the group on systems without uaccess. Runs again safely: groupadd and usermod
+    (shadow) or addgroup (BusyBox), each only when needed."""
     install = (f"cat > {RULES_PATH}.new && mv {RULES_PATH}.new {RULES_PATH} && udevadm control --reload-rules "
                f"&& udevadm trigger {TRIGGER}")
-    if uaccess_supported():
+    group = system_group()
+    if group is None:
         return install
-    return (f"{{ getent group {GROUP} >/dev/null || groupadd -r {GROUP} || addgroup -S {GROUP}; }} && "
-            f"{{ usermod -aG {GROUP} \"$1\" || addgroup \"$1\" {GROUP}; }} && " + install)
+    return (f"{{ getent group {group} >/dev/null || if command -v groupadd >/dev/null; then groupadd -r {group}; "
+            f"else addgroup -S {group}; fi; }} && "
+            f"{{ id -nG \"$1\" | tr ' ' '\\n' | grep -qx {group} || if command -v usermod >/dev/null; then "
+            f"usermod -aG {group} \"$1\"; else addgroup \"$1\" {group}; fi; }} && " + install)
 
 
 def install_command(in_flatpak: bool) -> str:
@@ -130,4 +140,4 @@ def supported_table(markdown: bool = False) -> str:
     return "\n".join(out) + "\n"
 
 
-__all__ = ["install_command", "root_script", "rules", "supported_table", "uaccess_supported"]
+__all__ = ["install_command", "root_script", "rules", "supported_table", "system_group", "uaccess_supported"]

@@ -14,7 +14,7 @@ from gi.repository import Adw, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
 from .. import controls as C  # noqa: E402
 from ..catalog import DETECTION_ONLY  # noqa: E402
 from ..drivers import display_name  # noqa: E402
-from ..udev import GROUP, install_command, outdated, root_script, rules, uaccess_supported  # noqa: E402
+from ..udev import install_command, outdated, root_script, rules, system_group  # noqa: E402
 from .autostart import IN_FLATPAK  # noqa: E402
 from ..i18n import _  # noqa: E402
 from .home import HomePage  # noqa: E402
@@ -122,7 +122,7 @@ class Window(Adw.ApplicationWindow):
         self.toasts = Adw.ToastOverlay(child=self.stack, vexpand=True)
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
         content.append(header)
-        group = None if uaccess_supported() else GROUP
+        group = system_group()
         if not IN_FLATPAK and shutil.which("pkexec") and outdated(group):  # rules from an older version
             self.rules_banner = Adw.Banner(title=_("This version needs updated permissions (headset buttons, "
                                                    "new devices)"), button_label=_("Update"), revealed=True)
@@ -278,7 +278,7 @@ class Window(Adw.ApplicationWindow):
     def _install_rules(done) -> bool:
         """Install the udev rules as root through polkit; done(ok, cancelled, error text) when finished.
         The manager picks the devices up on its next scan."""
-        group = None if uaccess_supported() else GROUP
+        group = system_group()
         try:
             proc = Gio.Subprocess.new(["pkexec", "/bin/sh", "-c", root_script(), "sh", GLib.get_user_name()],
                                       Gio.SubprocessFlags.STDIN_PIPE | Gio.SubprocessFlags.STDERR_PIPE)
@@ -298,7 +298,7 @@ class Window(Adw.ApplicationWindow):
         return True
 
     def _grant_access(self, button: Gtk.Button, status: Gtk.Label) -> None:
-        group = None if uaccess_supported() else GROUP
+        group = system_group()
 
         def done(ok, cancelled, err):
             if ok:
