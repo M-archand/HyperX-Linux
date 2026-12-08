@@ -134,6 +134,15 @@ class Buttons(unittest.TestCase):
                 self.assertIsNone(m._fd)
                 os.close(writer)
 
+    def test_no_permission_names_the_rules_and_keeps_the_remap(self):
+        m, _calls, _done = mapper()
+        with mock.patch.object(os, "open", side_effect=PermissionError(13, "Permission denied")):
+            with self.assertRaises(ValueError) as e:
+                m.apply("buttons", {"previous": "sidetone"})
+        self.assertTrue(str(e.exception).startswith(B.NO_INPUT_PERMISSION))  # the window shows the rules banner
+        self.assertIsNone(m._fd)
+        self.assertEqual(m.remap, {"previous": "sidetone"})  # kept: the next change or start opens it again
+
 
 # ------------------------------------------------------------------ mice
 BTN_LEFT, BTN_RIGHT, BTN_MIDDLE, BTN_SIDE, BTN_EXTRA = 0x110, 0x111, 0x112, 0x113, 0x114

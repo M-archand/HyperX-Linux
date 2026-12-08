@@ -81,6 +81,38 @@ class ExtraPages(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE_GTK, "needs PyGObject with GTK 4 and a display")
+class RulesBanner(unittest.TestCase):
+    """The rules banner also shows when remapped buttons can't be read, Flatpak included."""
+
+    def setUp(self):
+        from gi.repository import Adw
+        self.clipboard = mock.Mock()
+        self.win = types.SimpleNamespace(
+            pages={}, rules_banner=Adw.Banner(title="old rules", revealed=False), toasts=Adw.ToastOverlay(),
+            toast=lambda text: None, get_clipboard=lambda: self.clipboard, _can_install=False,
+            _update_rules=mock.Mock())
+
+    def test_a_buttons_permission_error_reveals_it(self):
+        from hyperx_linux.buttons import NO_INPUT_PERMISSION
+        Window.on_change(self.win, types.SimpleNamespace(key="mouse"), "error", "some other error")
+        self.assertFalse(self.win.rules_banner.get_revealed())
+        Window.on_change(self.win, types.SimpleNamespace(key="mouse"), "error", f"{NO_INPUT_PERMISSION}: rules")
+        self.assertTrue(self.win.rules_banner.get_revealed())
+        self.assertNotEqual(self.win.rules_banner.get_title(), "old rules")
+
+    def test_without_admin_rights_its_button_copies_the_command(self):
+        with mock.patch.object(window, "IN_FLATPAK", True):
+            Window._on_rules_banner(self.win)
+        self.clipboard.set.assert_called_once_with(window.install_command(True))
+        self.win._update_rules.assert_not_called()
+
+    def test_with_pkexec_its_button_installs_the_rules(self):
+        self.win._can_install = True
+        Window._on_rules_banner(self.win)
+        self.win._update_rules.assert_called_once()
+
+
+@unittest.skipUnless(HAVE_GTK, "needs PyGObject with GTK 4 and a display")
 class ControlRows(unittest.TestCase):
     """Every control of every driver gets a working row on the installed GTK and libadwaita."""
 

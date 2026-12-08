@@ -61,6 +61,8 @@ MOUSE_BUTTONS = {
 }
 DEVICE_ACTIONS = (("mic-mute", "Mute or unmute the microphone"), ("sidetone", "Microphone monitoring on/off"),
                   ("spatial", "Spatial audio on/off"))
+# how the error starts when the input device can't be opened: the window then shows how to fix the rules
+NO_INPUT_PERMISSION = "no permission to read the device's buttons"
 
 
 def _bits(capabilities: str) -> int:
@@ -273,8 +275,7 @@ class ButtonMapper:
         try:
             self._fd = os.open(self.event_path, os.O_RDONLY | os.O_NONBLOCK)
         except PermissionError:
-            raise ValueError("no permission to read the device's buttons: update the permissions "
-                             "(banner at the top of the window, or run ./install.sh again)") from None
+            raise ValueError(f"{NO_INPUT_PERMISSION}: the app's udev rules are missing or outdated") from None
         self._abort.clear()
         self._repeats.clear()
         self._held.clear()

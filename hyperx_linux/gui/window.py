@@ -12,6 +12,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
 
 from .. import controls as C  # noqa: E402
+from ..buttons import NO_INPUT_PERMISSION  # noqa: E402
 from ..catalog import DETECTION_ONLY  # noqa: E402
 from ..drivers import display_name  # noqa: E402
 from ..udev import install_command, outdated, root_script, rules, system_group  # noqa: E402
@@ -122,12 +123,15 @@ class Window(Adw.ApplicationWindow):
         self.toasts = Adw.ToastOverlay(child=self.stack, vexpand=True)
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
         content.append(header)
-        group = system_group()
-        if not IN_FLATPAK and shutil.which("pkexec") and outdated(group):  # rules from an older version
-            self.rules_banner = Adw.Banner(title=_("This version needs updated permissions (headset buttons, "
-                                                   "new devices)"), button_label=_("Update"), revealed=True)
-            self.rules_banner.connect("button-clicked", lambda *_a: self._update_rules())
-            content.append(self.rules_banner)
+        # the rules banner: shown for rules from an older version, and when remapped buttons can't be read.
+        # The sandbox (and a system without pkexec) can't ask for admin rights: it copies the command instead.
+        self._can_install = not IN_FLATPAK and shutil.which("pkexec") is not None
+        self.rules_banner = Adw.Banner(title=_("This version needs updated permissions (headset buttons, "
+                                               "new devices)"),
+                                       button_label=_("Update") if self._can_install else _("Copy command"),
+                                       revealed=self._can_install and outdated(system_group()))
+        self.rules_banner.connect("button-clicked", lambda *_a: self._on_rules_banner())
+        content.append(self.rules_banner)
         content.append(self.toasts)
         root = Gtk.Box(spacing=8, margin_top=8, margin_bottom=8, margin_start=8, margin_end=8)
         root.append(self.sidebar)
@@ -313,10 +317,18 @@ class Window(Adw.ApplicationWindow):
             button.set_sensitive(False)
             status.set_label(_("Waiting for the password…"))
 
+    def _on_rules_banner(self) -> None:
+        if self._can_install:
+            self._update_rules()
+            return
+        self.get_clipboard().set(install_command(IN_FLATPAK))
+        self.toasts.add_toast(Adw.Toast(title=_("Command copied: run it in a terminal, then choose the "
+                                                "button's action again"), timeout=10))
+
     def _update_rules(self) -> None:
         def done(ok, cancelled, err):
             if ok:
-                self.rules_banner.set_visible(False)
+                self.rules_banner.set_revealed(False)
                 self.toasts.add_toast(Adw.Toast(title=_("Permissions updated")))
             elif not cancelled:
                 self.toasts.add_toast(Adw.Toast(title=err or install_command(False), timeout=10))
@@ -364,6 +376,9 @@ class Window(Adw.ApplicationWindow):
         if key == "error":
             if value:
                 self.toast(str(value))
+                if str(value).startswith(NO_INPUT_PERMISSION):
+                    self.rules_banner.set_title(_("Remapped buttons need the app's updated permissions"))
+                    self.rules_banner.set_revealed(True)
             return
         if page:
             page.apply(key, value)
