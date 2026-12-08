@@ -13,6 +13,7 @@ from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from .. import APP_ID, REPO_URL, __version__  # noqa: E402
 from .. import controls as C  # noqa: E402
+from .. import log as applog  # noqa: E402
 from ..i18n import _  # noqa: E402
 from ..manager import Manager, Session  # noqa: E402
 from .page import battery_icon  # noqa: E402
@@ -52,7 +53,7 @@ class App(Adw.Application):
         try:
             self.tray = Tray(app_id="hyperx-linux", title=APP_NAME, on_activate=self.show_window)
         except GLib.Error as e:
-            print(f"tray unavailable: {e.message}", file=sys.stderr)
+            applog.log.warning("tray unavailable: %s", e.message)
         Adw.StyleManager.get_default().connect("notify::dark", lambda *_a: self._update_tray(force=True))
         self._update_tray()
         self._watch_sleep()
@@ -236,6 +237,7 @@ def main(argv=None) -> int:
     if not Gtk.init_check() or Gdk.Display.get_default() is None:
         print(_("No graphical session found. The command line works anywhere: hyperx-linux -h"), file=sys.stderr)
         return 1
+    applog.setup()
     # running from a checkout: the app icon isn't installed in an icon theme yet
     icons = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "data", "icons")
     if os.path.isdir(icons):

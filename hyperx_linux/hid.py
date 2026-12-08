@@ -9,12 +9,15 @@ from __future__ import annotations
 import errno
 import fcntl
 import glob
+import logging
 import os
 import select
 import threading
 import time
 from dataclasses import dataclass, field
 from typing import Callable
+
+log = logging.getLogger(__name__)
 
 HYPERX_VIDS = (0x0951, 0x03F0)  # Kingston (older devices), HP (newer devices)
 
@@ -186,6 +189,7 @@ class Node:
         except OSError as e:
             raise HidError(f"cannot open {info.path}: {e}") from e
         self.listeners: list[Callable[[bytes], None]] = []
+        self._failed_listeners: list[Callable[[bytes], None]] = []  # logged already
         self.on_close: Callable[[], None] | None = None
         self.lock = threading.Lock()  # serialises request/response exchanges
         self._cv = threading.Condition()
@@ -217,7 +221,9 @@ class Node:
             except OSError as e:
                 if e.errno in (errno.EAGAIN, errno.EINTR):
                     continue
-                break  # ENODEV: unplugged
+                if not self._closed:
+                    log.info("%s: %s, closing", self.info.path, e.strerror)  # ENODEV: unplugged
+                break
             except (ValueError, TypeError):
                 break  # fd closed under us
             if not data:
@@ -229,8 +235,11 @@ class Node:
             for cb in list(self.listeners):
                 try:
                     cb(data)
-                except Exception:  # a buggy listener must not kill the reader
-                    pass
+                except Exception:  # a buggy listener must not kill the reader; logged once per listener
+                    if cb not in self._failed_listeners:
+                        self._failed_listeners.append(cb)
+                        log.exception("%s: input listener %s failed", self.info.path,
+                                      getattr(cb, "__qualname__", cb))
         was_open = not self._closed
         self.close()
         if was_open and self.on_close:

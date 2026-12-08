@@ -1,5 +1,3 @@
-import contextlib
-import io
 import os
 import queue
 import tempfile
@@ -144,11 +142,18 @@ class SessionErrorTests(SessionTestCase):
 
 
     def test_a_bug_is_reported_once_with_its_type(self):
-        with contextlib.redirect_stderr(io.StringIO()) as err:
+        with self.assertLogs(manager.log) as logs:
             for _ in range(3):
                 self.assertFalse(self.s._safe(lambda: tuple(int(c) for c in 5), "poll"))
         self.assertEqual(self.shown(), ["TypeError: 'int' object is not iterable"])
-        self.assertEqual(err.getvalue().count("Traceback"), 1)
+        self.assertEqual([(r.levelname, r.getMessage(), r.exc_info is not None) for r in logs.records],
+                         [("ERROR", "Streaming keyboard: poll failed", True)])
+
+    def test_a_device_error_is_logged_without_traceback(self):
+        with self.assertLogs(manager.log) as logs:
+            self.s._safe(self.driver.keepalive, "keepalive")
+        self.assertEqual([(r.levelname, r.getMessage(), r.exc_info) for r in logs.records],
+                         [("WARNING", "Streaming keyboard: device busy", None)])
 
 
 class SessionWorkerTests(SessionTestCase):
@@ -157,7 +162,7 @@ class SessionWorkerTests(SessionTestCase):
         ran = []
         s.submit(lambda: tuple(int(c) for c in 5))  # e.g. a malformed saved colour reaching apply()
         s.submit(lambda: ran.append(True))
-        with contextlib.redirect_stderr(io.StringIO()):
+        with self.assertLogs(manager.log):
             self.run_for(s, 0.2)
         self.assertEqual(ran, [True])
         self.assertIn("TypeError: 'int' object is not iterable", self.shown())

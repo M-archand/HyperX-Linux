@@ -4,10 +4,10 @@ Callbacks fire from worker threads; GUI code must hop to its main loop.
 """
 from __future__ import annotations
 
+import logging
 import queue
 import threading
 import time
-import traceback
 from typing import Callable
 
 from . import audio, buttons
@@ -15,6 +15,8 @@ from .config import Config
 from .controls import Control, Equalizer
 from .drivers import Driver, Kind, Support, find_driver
 from .hid import HidError, Node, NodeInfo, enumerate_nodes
+
+log = logging.getLogger(__name__)
 
 SCAN_SECONDS = 2.0
 KEEPALIVE_RETRY_MAX = 2.0  # seconds between keep-alives while the device keeps refusing them
@@ -165,8 +167,10 @@ class Session:
             expected = isinstance(e, EXPECTED_ERRORS)
             self.error = str(e) if expected else f"{type(e).__name__}: {e}"
             if task is None or self._failing.get(task) != self.error:
-                if not expected:
-                    traceback.print_exc()
+                if expected:
+                    log.warning("%s: %s", self.name, self.error)
+                else:
+                    log.exception("%s: %s failed", self.name, task or "job")
                 self.manager._emit(self, "error", self.error)
             if task is not None:
                 self._failing[task] = self.error
@@ -299,12 +303,15 @@ class Manager:
                 self.failed[key] = info
                 if self.errors.get(key) != str(e):
                     self.errors[key] = str(e)
+                    log.warning("%s: %s", info.usb_id, e)
                     changed = True
                 continue
             self.errors.pop(key, None)
             self.failed.pop(key, None)
             with self._lock:
                 self.sessions[key] = session
+            log.info("connected %s (%s, %s) with %s [%s]", session.name, info.usb_id, info.path,
+                     session.driver_id, session.support.value)
             session.start()
             changed = True
         gone = [k for k in self.errors if k not in groups]
@@ -326,7 +333,7 @@ class Manager:
             except Exception as e:  # never let discovery die
                 error = f"{type(e).__name__}: {e}"
                 if error != self.scan_error:
-                    traceback.print_exc()
+                    log.exception("device scan failed")
             if error != self.scan_error:  # once per new error, and once when it's gone
                 self.scan_error = error
                 self.on_change(None, "scan_error", error)
@@ -336,6 +343,7 @@ class Manager:
         with self._lock:
             if self.sessions.get(session.key) is session:
                 del self.sessions[session.key]
+                log.info("disconnected %s (%s)", session.name, session.info.path)
         self.on_change(None, "devices", None)
 
     def _emit(self, session: Session, key: str, value: object) -> None:

@@ -10,6 +10,7 @@ import platform
 from collections import defaultdict
 
 from . import __version__
+from .log import log_path
 from .drivers import Support, find_driver, passive_note
 from .hid import HidError, Node, enumerate_nodes
 
@@ -19,7 +20,8 @@ def _hexdump(data: bytes) -> str:
 
 
 def report(probe: bool = False) -> str:
-    out = [f"## hyperx-linux diag\n\n- version: {__version__}\n- kernel: {platform.release()}\n{_environment()}"]
+    out = [f"## hyperx-linux diag\n\n- version: {__version__}\n- kernel: {platform.release()}\n{_environment()}"
+           f"- app log: {log_path().replace(os.path.expanduser('~'), '~', 1)} (not included; attach it if the app showed an error)\n"]
     groups = defaultdict(list)
     for n in enumerate_nodes():
         groups[n.usb_path or n.path].append(n)
