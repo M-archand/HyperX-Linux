@@ -107,9 +107,10 @@ def system_group() -> str | None:
 def root_script() -> str:
     """sh script run as root, by the app (pkexec) and by install.sh: the rules from stdin; "$1" is the
     user to add to the group on systems without uaccess. Runs again safely: groupadd and usermod
-    (shadow) or addgroup (BusyBox), each only when needed."""
-    install = (f"cat > {RULES_PATH}.new && mv {RULES_PATH}.new {RULES_PATH} && udevadm control --reload-rules "
-               f"&& udevadm trigger {TRIGGER}")
+    (shadow) or addgroup (BusyBox), each only when needed. Reloads only where udevd runs (/run/udev
+    exists): in a container or chroot udevadm control fails, and udevd reads the rules when it starts."""
+    install = (f"cat > {RULES_PATH}.new && mv {RULES_PATH}.new {RULES_PATH} && if [ -d /run/udev ]; then "
+               f"udevadm control --reload-rules && udevadm trigger {TRIGGER}; fi")
     group = system_group()
     if group is None:
         return install

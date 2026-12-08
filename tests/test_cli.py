@@ -161,7 +161,8 @@ class Udev(unittest.TestCase):
             self.assertEqual(udev.system_group(), "hyperx")
             script = udev.root_script()
         self.assertIn('grep -qx hyperx || if command -v usermod', script)  # only users not in it yet
-        self.assertTrue(script.endswith(f"udevadm trigger {udev.TRIGGER}"))
+        self.assertTrue(script.endswith(f"if [ -d /run/udev ]; then udevadm control --reload-rules "
+                                        f"&& udevadm trigger {udev.TRIGGER}; fi"))  # no udevd in containers
 
     def test_hidden_commands_for_install_sh(self):
         from hyperx_linux import udev
