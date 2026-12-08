@@ -27,6 +27,17 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(disk["low_battery"], 15)
         self.assertEqual(app.device("Cloud3S")["buttons"], {"mute": "run:true"})  # the app sees it too
 
+    def test_device_returns_a_copy(self):
+        cfg = Config(self.path)
+        cfg.set_device_value("D", "eq", 1)
+        saved = cfg.device("D")
+        cfg.set_device_value("D", "sidetone", True)  # e.g. the GTK thread while a worker reads `saved`
+        self.assertEqual(saved, {"eq": 1})
+        saved["eq"] = 5
+        self.assertEqual(cfg.device("D"), {"eq": 1, "sidetone": True})
+        self.assertEqual(cfg.device("unknown"), {})
+        self.assertNotIn("unknown", cfg["devices"])  # reading doesn't add an entry
+
     def test_stale_values_in_memory_are_not_written_back(self):
         app = Config(self.path)
         Config(self.path)["low_battery"] = 30

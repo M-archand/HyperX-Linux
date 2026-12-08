@@ -253,6 +253,37 @@ class SessionWorkerTests(SessionTestCase):
 
 
 class ManagerScanTests(unittest.TestCase):
+    def manager(self) -> manager.Manager:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        return manager.Manager(Config(os.path.join(tmp.name, "config.json")))
+
+    def test_open_errors_are_kept_until_the_device_goes(self):
+        m = self.manager()
+        node = types.SimpleNamespace(path="/dev/hidraw5", usb_path="1-2", usb_id="0951:0001", vid=0x0951, pid=1)
+        nodes = [node]
+
+        def no_permission(info):
+            raise HidError("no permission on /dev/hidraw5")
+        with mock.patch.object(manager, "enumerate_nodes", lambda: list(nodes)), \
+                mock.patch.object(manager, "find_driver", lambda n: StreamingDriver), \
+                mock.patch.object(manager, "Node", no_permission), self.assertLogs(manager.log):
+            m.scan_once()
+            errors, failed = m.errors, m.failed
+            self.assertEqual(errors, {"1-2": "no permission on /dev/hidraw5"})
+            self.assertIs(failed["1-2"], node)
+            nodes.clear()  # unplugged
+            m.scan_once()
+        self.assertEqual((m.errors, m.failed), ({}, {}))
+        self.assertEqual(errors, {"1-2": "no permission on /dev/hidraw5"})  # a copy: the GUI's stays whole
+
+    def test_readers_get_copies(self):
+        m = self.manager()
+        m.errors["x"] = "y"
+        m.failed["x"] = None
+        m.unsupported.append(None)
+        self.assertEqual((m.errors, m.failed, m.unsupported), ({}, {}, []))
+
     def test_scan_error_is_reported_apart_from_devices(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

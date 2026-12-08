@@ -49,7 +49,10 @@ class Config:
         self.save()
 
     def device(self, driver_id: str) -> dict:
-        return self.data["devices"].setdefault(driver_id, {})
+        """A copy of what is saved for a device: set_device_value() and save() change the stored one
+        from other threads."""
+        with self._lock:
+            return dict(self.data["devices"].get(driver_id) or {})
 
     def set_device_value(self, driver_id: str, key: str, value) -> None:
         with self._lock:

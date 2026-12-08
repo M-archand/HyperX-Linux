@@ -279,15 +279,31 @@ class Manager:
     def __init__(self, config: Config | None = None):
         self.config = config or Config()
         self.sessions: dict[str, Session] = {}
-        self.unsupported: list[NodeInfo] = []  # HyperX devices without a driver
-        self.errors: dict[str, str] = {}  # usb path -> open error (e.g. permissions)
-        self.failed: dict[str, NodeInfo] = {}  # usb path -> the node that couldn't be opened
+        # changed by the scan thread under _lock; others read copies through the properties below
+        self._unsupported: list[NodeInfo] = []  # HyperX devices without a driver
+        self._errors: dict[str, str] = {}  # usb path -> open error (e.g. permissions)
+        self._failed: dict[str, NodeInfo] = {}  # usb path -> the node that couldn't be opened
         self.scan_error: str | None = None  # why looking for devices failed (a bug, not a device problem)
         self.paused = False  # stop lighting keep-alives (system going to sleep)
         self.on_change: Callable[[Session | None, str, object], None] = lambda s, k, v: None
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._scan_loop, name="hyperx-scan", daemon=True)
+
+    @property
+    def unsupported(self) -> list[NodeInfo]:
+        with self._lock:
+            return list(self._unsupported)
+
+    @property
+    def errors(self) -> dict[str, str]:
+        with self._lock:
+            return dict(self._errors)
+
+    @property
+    def failed(self) -> dict[str, NodeInfo]:
+        with self._lock:
+            return dict(self._failed)
 
     def start(self) -> None:
         self._thread.start()
@@ -318,28 +334,31 @@ class Manager:
             try:
                 session = Session(self, info, driver_cls)
             except HidError as e:
-                self.failed[key] = info
-                if self.errors.get(key) != str(e):
-                    self.errors[key] = str(e)
+                with self._lock:
+                    self._failed[key] = info
+                    new = self._errors.get(key) != str(e)
+                    self._errors[key] = str(e)
+                if new:
                     log.warning("%s: %s", info.usb_id, e)
                     changed = True
                 continue
-            self.errors.pop(key, None)
-            self.failed.pop(key, None)
             with self._lock:
+                self._errors.pop(key, None)
+                self._failed.pop(key, None)
                 self.sessions[key] = session
             log.info("connected %s (%s, %s) with %s [%s]", session.name, info.usb_id, info.path,
                      session.driver_id, session.support.value)
             session.start()
             changed = True
-        gone = [k for k in self.errors if k not in groups]
-        for k in gone:
-            del self.errors[k]
-            self.failed.pop(k, None)
-            changed = True
-        if [n.usb_id for n in unsupported] != [n.usb_id for n in self.unsupported]:
-            self.unsupported = unsupported
-            changed = True
+        with self._lock:
+            gone = [k for k in self._errors if k not in groups]
+            for k in gone:
+                del self._errors[k]
+                self._failed.pop(k, None)
+            new_unsupported = [n.usb_id for n in unsupported] != [n.usb_id for n in self._unsupported]
+            if new_unsupported:
+                self._unsupported = unsupported
+        changed = changed or bool(gone) or new_unsupported
         if changed:
             self.on_change(None, "devices", None)
 
