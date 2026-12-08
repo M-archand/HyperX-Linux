@@ -11,6 +11,7 @@ from hyperx_linux import manager
 from hyperx_linux.config import Config
 from hyperx_linux.drivers.base import Driver, Kind, Support
 from hyperx_linux.hid import HidError
+from hyperx_linux.lock import APP, DeviceLock
 
 from .fakes import FakeNode
 
@@ -309,7 +310,8 @@ class ManagerScanTests(unittest.TestCase):
     def test_scan_error_is_reported_apart_from_devices(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        m = manager.Manager(Config(os.path.join(tmp.name, "config.json")))
+        m = manager.Manager(Config(os.path.join(tmp.name, "config.json")),
+                            DeviceLock(APP, [os.path.join(tmp.name, "devices.lock")]))
         events = []
         m.on_change = lambda s, k, v: events.append((k, v))
         results = iter([RuntimeError("boom")] * 3 + [None] * 100)
@@ -329,6 +331,29 @@ class ManagerScanTests(unittest.TestCase):
         self.assertEqual(events, [("scan_error", "RuntimeError: boom"), ("scan_error", None)])
         self.assertEqual(m.errors, {})  # not shown as a device without permission
         self.assertIsNone(m.scan_error)
+
+    def test_waits_while_a_command_has_the_devices(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = os.path.join(tmp.name, "devices.lock")
+        m = manager.Manager(Config(os.path.join(tmp.name, "config.json")), DeviceLock(APP, [path]))
+        events, scans = [], []
+        m.on_change = lambda s, k, v: events.append((k, v and v.holder))
+        command = DeviceLock("hyperx-linux listen", [path])
+        command.acquire()
+        with mock.patch.object(m, "scan_once", lambda: scans.append(1)), \
+                mock.patch.object(manager, "SCAN_SECONDS", 0.01), self.assertLogs(manager.log):
+            m.start()
+            time.sleep(0.1)
+            self.assertEqual(scans, [])  # nothing opened while the command runs
+            command.release()
+            time.sleep(0.1)
+            m.stop()
+            m._thread.join(1)
+        self.assertEqual(events, [("busy", "hyperx-linux listen"), ("busy", None)])  # once each
+        self.assertTrue(scans)
+        command.acquire()  # stop() let the devices go
+        command.release()
 
 
 if __name__ == "__main__":

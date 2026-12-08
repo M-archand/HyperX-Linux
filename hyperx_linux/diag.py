@@ -19,7 +19,8 @@ def _hexdump(data: bytes) -> str:
     return "\n".join(data[i:i + 16].hex(" ") for i in range(0, len(data), 16))
 
 
-def report(probe: bool = False) -> str:
+def report(probe: bool = False, skip_reads: str | None = None) -> str:
+    """skip_reads: why the drivers' reads don't run (another program has the devices)."""
     out = [f"## hyperx-linux diag\n\n- version: {__version__}\n- kernel: {platform.release()}\n{_environment()}"
            f"- app log: {log_path().replace(os.path.expanduser('~'), '~', 1)} (not included; attach it if the app showed an error)\n"]
     groups = defaultdict(list)
@@ -46,7 +47,7 @@ def report(probe: bool = False) -> str:
             out.append(f"\n<details><summary>report descriptor ({len(n.raw_descriptor)} bytes)</summary>\n\n```\n"
                        f"{_hexdump(n.raw_descriptor)}\n```\n</details>\n")
             if d and (d.support != Support.EXPERIMENTAL or probe):
-                out.append(_read_values(n, d))
+                out.append(f"- read: skipped ({skip_reads})\n" if skip_reads else _read_values(n, d))
     return "\n".join(out)
 
 

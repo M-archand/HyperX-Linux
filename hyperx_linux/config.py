@@ -20,8 +20,8 @@ DEFAULTS = {
 
 
 class Config:
-    """The app and the command line both write the file, so a save re-reads it and writes back only what
-    this process changed: a `hyperx-linux set` while the app runs survives the app's next save."""
+    """The app and the command line both write the file (not at the same time: see lock.py), and a save
+    re-reads it and writes back only what this process changed, so nothing another one saved is lost."""
 
     def __init__(self, path: str = CONFIG_PATH):
         self.path = path

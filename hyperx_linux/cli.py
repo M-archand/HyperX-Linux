@@ -4,66 +4,25 @@ from __future__ import annotations
 import argparse
 import time
 
-from . import __version__, audio
+from . import __version__
 from . import controls as C
 from . import keymap
 from .config import Config
-from .drivers import DRIVERS, Driver, Kind, Support, display_name, find_driver, passive_note
-from .buttons import DEVICE_ACTIONS, ButtonMapper, button_control, find_input
+from .drivers import DRIVERS, Support, display_name, passive_note
+from .buttons import ButtonMapper
 from .drivers.ngenuity_kb import parse_hex
-from .buttons import MACROS as BUTTON_MACROS
-from .hid import HidError, Node, NodeInfo, enumerate_nodes
+from .hid import HidError
+from .lock import APP, Busy, DeviceLock
+from .manager import EXPECTED_ERRORS, Device, discover
 
 COMMANDS = {"list", "status", "get", "set", "listen", "diag", "udev-rules", "devices"}
+DEVICE_COMMANDS = {"status", "get", "set", "listen"}  # open devices: not while the app or another command does
 
 
-class Opened:
-    def __init__(self, info: NodeInfo, driver_cls: type[Driver]):
-        self.info = info
-        self.node = Node(info)
-        self.driver = driver_cls(self.node, lambda key, value: None)
-        self.node.listeners.append(self.driver.handle_input)
-        self.audio = None  # the audio engine runs on its own; settings made here keep running after we exit
-        self.buttons = None  # done by the app; here only shown and saved
-        if self.driver.kind == Kind.HEADSET:
-            path, keys = find_input(info.path)
-            if path:
-                self.buttons = (button_control(keys, DEVICE_ACTIONS), BUTTON_MACROS)
-        if self.driver.kind == Kind.HEADSET and audio.available():
-            hardware_eq = any(isinstance(c, C.Equalizer) for c in self.driver.controls)
-            self.audio = audio.AudioEngine(info.vid, info.pid, self.driver.name, lambda key, value: None,
-                                           hardware_eq)
-
-    @property
-    def controls(self) -> tuple[C.Control, ...]:
-        return self.driver.controls + (self.audio.controls if self.audio else ()) + (self.buttons or ())
-
-    def value(self, c: C.Control, saved: dict):
-        if self.audio and self.audio.handles(c.id):
-            return self.audio.values.get(c.id)
-        if c.id in ("buttons", "button_macros"):
-            return saved.get(c.id) or {}
-        return self.driver.values.get(c.id, saved.get(c.id) if c.persist else None)
-
-    def close(self):
-        self.node.close()
-        self.driver.close()
-
-
-def discover() -> tuple[list[tuple[NodeInfo, type[Driver]]], list[NodeInfo]]:
-    """Supported devices (one node each) and HyperX devices without a driver."""
-    groups: dict[str, list[NodeInfo]] = {}
-    for n in enumerate_nodes():
-        groups.setdefault(n.usb_path or n.path, []).append(n)
-    found, other = [], []
-    for group in groups.values():
-        match = next(((n, d) for n in group for d in [find_driver(n)] if d), None)
-        (found.append(match) if match else other.append(group[0]))
-    return found, other
-
-
-def pick(selector: str | None) -> Opened:
-    found, _other = discover()
+def pick(selector: str | None) -> Device:
+    """Open a device like the app does, and read it: a write needs what the device has now (a
+    keyboard's profile, a mouse's lift-off distance, the keyboard layout)."""
+    found = list(discover()[0].values())
     if not found:
         raise SystemExit("no supported HyperX device found (try: hyperx-linux list)")
     if selector is None:
@@ -76,9 +35,22 @@ def pick(selector: str | None) -> Opened:
             raise SystemExit(f"no device matching {selector!r}")
         info, d = matches[0]
     try:
-        return Opened(info, d)
+        dev = Device(info, d)
     except HidError as e:
         raise SystemExit(str(e))
+    try:
+        dev.driver.refresh()
+    except EXPECTED_ERRORS as e:
+        dev.close()
+        raise SystemExit(f"{dev.name}: reading it failed: {e}")
+    return dev
+
+
+def current(dev: Device, c: C.Control, saved: dict):
+    engine = dev.engine_for(c.id)
+    if engine:
+        return engine.values.get(c.id)
+    return dev.driver.values.get(c.id, saved.get(c.id) if c.persist else None)
 
 
 # ------------------------------------------------------------------ formatting
@@ -207,7 +179,7 @@ def parse(control: C.Control, args: list[str]):
 # -------------------------------------------------------------------- commands
 def cmd_list(_a) -> int:
     found, other = discover()
-    for i, (info, d) in enumerate(found, 1):
+    for i, (info, d) in enumerate(found.values(), 1):
         print(f"{i}. {d.name} [{d.support.value}]  {info.usb_id}  {info.path}")
     for info in other:
         note = passive_note(info)
@@ -220,26 +192,24 @@ def cmd_list(_a) -> int:
 def cmd_status(a) -> int:
     dev = pick(a.device)
     try:
-        dev.driver.refresh()
         d = dev.driver
         print(f"{d.name} [{d.support.value}]  {dev.info.usb_id}  {dev.info.path}")
         if d.online is False:
             print("device off or out of range")
             return 1
-        saved = Config().device(d.driver_id())
-        if dev.audio:
-            dev.audio.load_state(saved)
+        saved = Config().device(dev.driver_id)
+        dev.load_engines(saved)
         width = max(len(c.cli_name) for c in dev.controls)
         for c in dev.controls:
             if isinstance(c, C.Action):
                 continue  # buttons: "hyperx-linux set <name>" runs them
-            print(f"  {c.cli_name:{width}} {fmt(c, dev.value(c, saved))}")
+            print(f"  {c.cli_name:{width}} {fmt(c, current(dev, c, saved))}")
         return 0
     finally:
         dev.close()
 
 
-def find_control(dev: Opened, name: str) -> C.Control:
+def find_control(dev: Device, name: str) -> C.Control:
     for c in dev.controls:
         if name in (c.cli_name, c.id):
             return c
@@ -249,12 +219,10 @@ def find_control(dev: Opened, name: str) -> C.Control:
 def cmd_get(a) -> int:
     dev = pick(a.device)
     try:
-        dev.driver.refresh()
         c = find_control(dev, a.control)
-        saved = Config().device(dev.driver.driver_id())
-        if dev.audio:
-            dev.audio.load_state(saved)
-        print(fmt(c, dev.value(c, saved)))
+        saved = Config().device(dev.driver_id)
+        dev.load_engines(saved)
+        print(fmt(c, current(dev, c, saved)))
         return 0
     finally:
         dev.close()
@@ -273,9 +241,9 @@ def cmd_set(a) -> int:
                 value = {k: v for k, v in {**(saved.get(c.id) or {}), **value}.items()
                          if v is not None and v != "default"}
             cfg.set_device_value(d.driver_id(), c.id, value)
-            print(f"{c.cli_name}: {fmt(c, value)}  (the app does it while it runs; restart it to apply)")
+            print(f"{c.cli_name}: {fmt(c, value)}  (the app does this while it runs, from its next start)")
             return 0
-        if dev.audio and dev.audio.handles(c.id):  # made on this computer: no device I/O
+        if dev.audio and dev.audio.handles(c.id):  # made on this computer: nothing written to the device
             dev.audio.load_state(cfg.device(d.driver_id()))
             value = parse(c, a.value)
             dev.audio.apply(c.id, value)
@@ -336,7 +304,11 @@ def cmd_listen(a) -> int:
 
 def cmd_diag(a) -> int:
     from .diag import report
-    print(report(probe=a.probe))
+    try:
+        with DeviceLock("hyperx-linux diag"):
+            print(report(probe=a.probe))
+    except Busy as e:  # descriptors come from sysfs: still worth a report
+        print(report(probe=a.probe, skip_reads=f"{e} is using the devices"))
     return 0
 
 
@@ -384,7 +356,16 @@ def main(argv: list[str]) -> int:
     p.add_argument("--markdown", action="store_true")
     p.set_defaults(fn=cmd_devices)
     a = ap.parse_args(argv)
-    return a.fn(a)
+    if a.cmd not in DEVICE_COMMANDS:
+        return a.fn(a)
+    try:
+        with DeviceLock(f"hyperx-linux {a.cmd}"):
+            return a.fn(a)
+    except Busy as e:
+        if e.holder == APP:
+            raise SystemExit("the HyperX Linux app is running and uses the devices: change settings there, "
+                             "or quit it (tray menu → Quit) and run this again") from None
+        raise SystemExit(f"{e} is using the devices: run this again when it ends") from None
 
 
 __all__ = ["COMMANDS", "DRIVERS", "main"]

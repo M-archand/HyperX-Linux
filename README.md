@@ -166,6 +166,10 @@ hyperx-linux listen                   # events as they happen
 hyperx-linux diag                     # report for an issue
 ```
 
+One program uses the devices at a time: `status`, `get`, `set` and `listen` don't run while the app
+is open (quit it from the tray menu first), and the app waits while one of them runs. `list` and
+`diag` always work.
+
 Settings are stored in `~/.config/hyperx-linux/config.json`.
 
 ## Safety

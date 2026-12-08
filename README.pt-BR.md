@@ -154,6 +154,10 @@ hyperx-linux set eq bass
 hyperx-linux diag             # relatório para issue
 ```
 
+Um programa usa os aparelhos por vez: `status`, `get`, `set` e `listen` não rodam com o app aberto
+(feche-o pelo menu da bandeja antes), e o app espera enquanto um deles roda. `list` e `diag` sempre
+funcionam.
+
 ## Segurança
 
 Os drivers **nunca** mandam:

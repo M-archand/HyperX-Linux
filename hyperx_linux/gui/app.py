@@ -15,6 +15,7 @@ from .. import APP_ID, REPO_URL, __version__  # noqa: E402
 from .. import controls as C  # noqa: E402
 from .. import log as applog  # noqa: E402
 from ..i18n import _  # noqa: E402
+from ..lock import APP  # noqa: E402
 from ..manager import Manager, Session  # noqa: E402
 from .page import battery_icon  # noqa: E402
 from . import autostart, compat, theme  # noqa: E402
@@ -84,8 +85,18 @@ class App(Adw.Application):
         if self.window is None:
             self.window = Window(self)
             self.window.connect("close-request", self._on_close_request)
+            self._show_busy()
         self.window.present()
         return False
+
+    def _show_busy(self) -> None:
+        """A hyperx-linux command has the devices: the manager connects them once it ends."""
+        busy = self.manager.busy
+        if busy and self.window:
+            self.window.toast(_("Another HyperX Linux is using the devices. Quit it to use them here.")
+                              if busy.holder == APP else
+                              _("“{command}” is using the devices. They appear here when it ends.",
+                                command=busy.holder or "hyperx-linux"))
 
     @property
     def _has_tray(self) -> bool:
@@ -164,6 +175,8 @@ class App(Adw.Application):
             if key == "scan_error":
                 if value and self.window:
                     self.window.toast(_("Looking for devices failed: {error}", error=value))
+            elif key == "busy":
+                self._show_busy()
             elif self.window:  # device list changed
                 self.window.rebuild()
         else:

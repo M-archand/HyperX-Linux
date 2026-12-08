@@ -207,6 +207,10 @@ PT_BR = {
     "mic muted": "mic mutado",
     "No permission to access the device": "Sem permissão para acessar o aparelho",
     "Looking for devices failed: {error}": "Falha ao procurar aparelhos: {error}",
+    "“{command}” is using the devices. They appear here when it ends.":
+        "“{command}” está usando os aparelhos. Eles aparecem aqui quando ele terminar.",
+    "Another HyperX Linux is using the devices. Quit it to use them here.":
+        "Outro HyperX Linux está usando os aparelhos. Feche-o para usá-los aqui.",
     "No graphical session found. The command line works anywhere: hyperx-linux -h":
         "Nenhuma sessão gráfica encontrada. A linha de comando funciona em qualquer lugar: hyperx-linux -h",
     "Run this once in a terminal; after that, supported devices work as soon as they are plugged in:":

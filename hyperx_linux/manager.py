@@ -1,5 +1,6 @@
 """Finds HyperX devices, opens a session per device and runs all device I/O off the UI thread.
 
+Device and discover() are shared with the command line, so both open a device the same way.
 Callbacks fire from worker threads; GUI code must hop to its main loop.
 """
 from __future__ import annotations
@@ -15,6 +16,7 @@ from .config import Config
 from .controls import Control, Equalizer
 from .drivers import Driver, Kind, Support, find_driver
 from .hid import HidError, Node, NodeInfo, enumerate_nodes
+from .lock import APP, Busy, DeviceLock
 
 log = logging.getLogger(__name__)
 
@@ -23,39 +25,48 @@ KEEPALIVE_RETRY_MAX = 2.0  # seconds between keep-alives while the device keeps 
 EXPECTED_ERRORS = (HidError, OSError, ValueError, KeyError, IndexError)  # the device or a value said no; else a bug
 
 
-class Session:
-    """One connected device: its driver, its node and a worker thread."""
+def discover() -> tuple[dict[str, tuple[NodeInfo, type[Driver]]], list[NodeInfo]]:
+    """Supported devices by USB path, with the node their driver uses, and HyperX devices without a
+    driver (one node each)."""
+    groups: dict[str, list[NodeInfo]] = {}
+    for n in enumerate_nodes():
+        groups.setdefault(n.usb_path or n.path, []).append(n)
+    found, other = {}, []
+    for key, group in groups.items():
+        match = next(((n, d) for n in group for d in [find_driver(n)] if d), None)
+        if match:
+            found[key] = match
+        else:
+            other.append(group[0])
+    return found, other
 
-    def __init__(self, manager: "Manager", info: NodeInfo, driver_cls: type[Driver]):
-        self.manager = manager
+
+class Device:
+    """An opened device: its node, its driver and what this computer does for it (audio engine,
+    button mapper). Opening one doesn't read it: the caller does, with driver.refresh(). The button
+    mapper only takes the headset's buttons once restore() or apply() gives it a remapped one."""
+
+    def __init__(self, info: NodeInfo, driver_cls: type[Driver],
+                 notify: Callable[[str, object], None] = lambda key, value: None,
+                 device_action: Callable[[str], None] = lambda name: None):
         self.info = info
         self.key = info.usb_path or info.path
-        self.error: str | None = None
-        self._failing: dict[str, str] = {}  # repeating task (poll, keepalive) -> its error, reported once
-        self._jobs: queue.Queue = queue.Queue()
-        self._stop = threading.Event()
-        self._thread = threading.Thread(target=self._run, name=f"session-{info.path}", daemon=True)
-        self._audio_restored = False
         self.audio: audio.AudioEngine | None = None  # spatial audio, software EQ, voice processing
         self.buttons: buttons.ButtonMapper | None = None  # other actions for the headset's buttons
         self.node = Node(info)
         driver = None
         try:
-            self.driver = driver = driver_cls(self.node, self._on_driver_change)
-            self.node.listeners.append(self.driver.handle_input)
-            self.node.on_close = self._on_close
-            self._online_seen = self.driver.online
-            if self.driver.kind == Kind.HEADSET and audio.available():
-                hardware_eq = any(isinstance(c, Equalizer) for c in self.driver.controls)
-                self.audio = audio.AudioEngine(info.vid, info.pid, self.driver.name, self._on_driver_change,
-                                               hardware_eq)
-            if self.driver.kind == Kind.HEADSET:
+            self.driver = driver = driver_cls(self.node, notify)
+            self.node.listeners.append(driver.handle_input)
+            if driver.kind == Kind.HEADSET and audio.available():
+                hardware_eq = any(isinstance(c, Equalizer) for c in driver.controls)
+                self.audio = audio.AudioEngine(info.vid, info.pid, driver.name, notify, hardware_eq)
+            if driver.kind == Kind.HEADSET:
                 toggles = {"mic-mute": "mic_mute", "sidetone": "sidetone"}
                 actions = tuple((v, label) for v, label in buttons.DEVICE_ACTIONS
-                                if (v == "spatial" and self.audio) or (v in toggles and self.driver.has(toggles[v])
-                                                                       and self.driver.control(toggles[v]).writable))
-                self.buttons = buttons.ButtonMapper.for_node(info.path, self._on_driver_change, self._device_action,
-                                                             actions)
+                                if (v == "spatial" and self.audio) or (v in toggles and driver.has(toggles[v])
+                                                                       and driver.control(toggles[v]).writable))
+                self.buttons = buttons.ButtonMapper.for_node(info.path, notify, device_action, actions)
         except BaseException:
             self._discard(driver)
             raise
@@ -69,7 +80,12 @@ class Session:
             except Exception:
                 log.exception("%s: cleanup after a failed start", self.info.path)
 
-    # --------------------------------------------------------------- helpers
+    def close(self) -> None:
+        """Close the node and the driver. The audio engine's graphs are separate processes and keep
+        running: the app restores them when it starts, and stops them when the device goes."""
+        self.node.close()
+        self.driver.close()
+
     @property
     def name(self) -> str:
         return self.driver.name
@@ -86,6 +102,49 @@ class Session:
     def support(self) -> Support:
         return self.driver.support
 
+    @property
+    def _engines(self) -> list:
+        """What the app does on the computer for this device, besides talking to it."""
+        return [e for e in (self.audio, self.buttons) if e is not None]
+
+    @property
+    def controls(self) -> tuple[Control, ...]:
+        return self.driver.controls + tuple(c for e in self._engines for c in e.controls)
+
+    @property
+    def values(self) -> dict[str, object]:
+        out = dict(self.driver.values)
+        for e in self._engines:
+            out.update(e.values)
+        return out
+
+    def engine_for(self, control_id: str):
+        """The audio engine or button mapper that does this control, if it isn't the driver's."""
+        return next((e for e in self._engines if e.handles(control_id)), None)
+
+    def load_engines(self, saved: dict) -> None:
+        """Show what is saved for the engines, without starting them (the app does that)."""
+        for e in self._engines:
+            e.load_state(saved)
+
+
+class Session(Device):
+    """One connected device in the app: a Device plus a worker thread that does all its I/O."""
+
+    def __init__(self, manager: "Manager", info: NodeInfo, driver_cls: type[Driver]):
+        self.manager = manager
+        self.error: str | None = None
+        self._failing: dict[str, str] = {}  # repeating task (poll, keepalive) -> its error, reported once
+        self._jobs: queue.Queue = queue.Queue()
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, name=f"session-{info.path}", daemon=True)
+        self._audio_restored = False
+        self._online_seen: bool | None = None
+        super().__init__(info, driver_cls, self._on_driver_change, self._device_action)
+        self.node.on_close = self._on_close
+        self._online_seen = self.driver.online
+
+    # --------------------------------------------------------------- helpers
     @property
     def variant(self) -> str:
         return self.driver.variant(self.info)
@@ -104,27 +163,8 @@ class Session:
     def writable(self) -> bool:
         return self.support != Support.EXPERIMENTAL or bool(self.manager.config["allow_experimental"])
 
-    @property
-    def _engines(self) -> list:
-        """What the app does on the computer for this device, besides talking to it."""
-        return [e for e in (self.audio, self.buttons) if e is not None]
-
-    @property
-    def controls(self) -> tuple[Control, ...]:
-        return self.driver.controls + tuple(c for e in self._engines for c in e.controls)
-
-    @property
-    def values(self) -> dict[str, object]:
-        out = dict(self.driver.values)
-        for e in self._engines:
-            out.update(e.values)
-        return out
-
-    def _engine_for(self, control_id: str):
-        return next((e for e in self._engines if e.handles(control_id)), None)
-
     def can_write(self, c: Control) -> bool:
-        if self._engine_for(c.id):
+        if self.engine_for(c.id):
             return c.writable  # made on this computer, the headset's protocol doesn't matter
         return self.writable and c.writable and (not c.experimental or bool(self.manager.config["allow_experimental"]))
 
@@ -138,8 +178,7 @@ class Session:
     def stop(self) -> None:
         self._stop.set()
         self._jobs.put(None)
-        self.node.close()
-        self.driver.close()
+        self.close()
         self._stop_audio()
 
     def submit(self, fn: Callable[[], None]) -> None:
@@ -250,7 +289,7 @@ class Session:
 
     def set(self, control_id: str, value: object, live: bool = False) -> None:
         """Write a control. live=True: intermediate value while dragging (EQ)."""
-        engine = self._engine_for(control_id)
+        engine = self.engine_for(control_id)
         if engine:
             if self.control(control_id).persist:
                 self.manager.config.set_device_value(self.driver_id, control_id, value)
@@ -276,8 +315,12 @@ class Session:
 
 
 class Manager:
-    def __init__(self, config: Config | None = None):
+    def __init__(self, config: Config | None = None, device_lock: DeviceLock | None = None):
         self.config = config or Config()
+        # held while the app runs: a hyperx-linux command started meanwhile stops, and one already
+        # running makes the scan wait (busy says which) instead of sharing the devices with it
+        self.device_lock = device_lock or DeviceLock(APP)
+        self.busy: Busy | None = None
         self.sessions: dict[str, Session] = {}
         # changed by the scan thread under _lock; others read copies through the properties below
         self._unsupported: list[NodeInfo] = []  # HyperX devices without a driver
@@ -314,23 +357,15 @@ class Manager:
             sessions = list(self.sessions.values())
         for s in sessions:
             s.stop()
+        self.device_lock.release()
 
     def scan_once(self) -> None:
-        nodes = enumerate_nodes()
-        groups: dict[str, list[NodeInfo]] = {}
-        for n in nodes:
-            groups.setdefault(n.usb_path or n.path, []).append(n)
+        found, unsupported = discover()
         changed = False
-        unsupported = []
-        for key, group in groups.items():
+        for key, (info, driver_cls) in found.items():
             with self._lock:
                 if key in self.sessions:
                     continue
-            match = next(((n, d) for n in group for d in [find_driver(n)] if d), None)
-            if match is None:
-                unsupported.append(group[0])
-                continue
-            info, driver_cls = match
             try:
                 session = Session(self, info, driver_cls)
             except Exception as e:  # one broken device must not keep the others from connecting
@@ -355,7 +390,7 @@ class Manager:
             session.start()
             changed = True
         with self._lock:
-            gone = [k for k in self._errors if k not in groups]
+            gone = [k for k in self._errors if k not in found]
             for k in gone:
                 del self._errors[k]
                 self._failed.pop(k, None)
@@ -366,8 +401,25 @@ class Manager:
         if changed:
             self.on_change(None, "devices", None)
 
+    def _claim(self) -> bool:
+        """Hold the devices; while a hyperx-linux command has them, say so once and wait."""
+        try:
+            self.device_lock.acquire()
+            busy = None
+        except Busy as e:
+            busy = e
+        if str(busy or "") != str(self.busy or ""):  # once when it starts, once when it's over
+            self.busy = busy
+            if busy:
+                log.info("devices in use by %s: waiting for it to end", busy)
+            self.on_change(None, "busy", busy)
+        return busy is None
+
     def _scan_loop(self) -> None:
         while not self._stop.is_set():
+            if not self._claim():
+                self._stop.wait(SCAN_SECONDS)
+                continue
             try:
                 self.scan_once()
                 error = None

@@ -12,6 +12,8 @@ labels: device
 
 **Diagnostic report** — run `hyperx-linux diag` and paste the output below.
 It contains USB IDs and HID descriptors only, no serial numbers.
+If the app showed an error, also attach its log: `~/.local/state/hyperx-linux/log`
+(Flatpak: `~/.var/app/io.github.gabrielroncari.HyperXLinux/.local/state/hyperx-linux/log`).
 
 <details><summary>diag</summary>
 
