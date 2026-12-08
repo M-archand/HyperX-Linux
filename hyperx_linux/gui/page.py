@@ -17,7 +17,7 @@ from .. import controls as C  # noqa: E402
 from ..drivers import Kind, Support  # noqa: E402
 from ..i18n import _, number  # noqa: E402
 from ..manager import Session  # noqa: E402
-from . import art, compat, keyboard, sensor  # noqa: E402
+from . import art, compat, keyboard, mouse, sensor  # noqa: E402
 from . import widgets as W  # noqa: E402
 from .panel import FeaturePanel  # noqa: E402
 from .trayicon import battery_icon_name  # noqa: E402
@@ -160,11 +160,15 @@ class DevicePage(Gtk.Box):
         self.preview_stack = Gtk.Stack(vexpand=True, transition_type=Gtk.StackTransitionType.CROSSFADE,
                                        vhomogeneous=False)
         self.keyboard: keyboard.KeyboardPreview | None = None
+        self.mouse: mouse.MousePreview | None = None  # a mouse with its buttons labelled (driver's art)
         colors = next((c for c in controls if isinstance(c, C.KeyColors)), None)
         remap = next((c for c in controls if isinstance(c, C.KeyRemap) and c.layouts), None)
         if colors or remap:
             self.keyboard = keyboard.KeyboardPreview((colors or remap).layouts, lambda: session.preview)
             self.preview_stack.add_named(self.keyboard, "main")
+        elif session.art is not None and compat.CAIRO:
+            self.mouse = mouse.MousePreview(session.art)
+            self.preview_stack.add_named(self.mouse, "main")
         else:
             self.preview_stack.add_named(self._art_preview(), "main")
         offline = self._state_page(_("Device off or out of range"),
@@ -192,6 +196,8 @@ class DevicePage(Gtk.Box):
             self.panel.add_feature(fid, _(title), themed(icon, FALLBACK_ICON), content, extra)
         if self.keyboard:
             self.panel.on_select.append(self.keyboard.set_feature)
+        if self.mouse:
+            self.panel.on_select.append(lambda fid: self.mouse.set_mode("select" if fid == "buttons" else "view"))
         clamp = Adw.Clamp(maximum_size=936, tightening_threshold=840, child=self.panel)
         # the device takes the height it needs at the top; the settings get the rest
         self.preview_stack.set_vexpand(False)
@@ -278,6 +284,24 @@ class DevicePage(Gtk.Box):
                 m.on_change.append(target.set_macros)
         if self.keyboard:
             self._register("layout", self.keyboard.set_layout)
+        if self.mouse:
+            self._wire_mouse(self.mouse)
+
+    def _wire_mouse(self, preview: mouse.MousePreview) -> None:
+        """The picture shows the mouse's colour and what its buttons do; on the Buttons tab a click on a
+        button's box opens its row."""
+        self._register("color", preview.set_color)
+        self._register("brightness", preview.set_brightness)
+        bmap = next((c for c in self.session.controls if isinstance(c, C.ButtonMap)), None)
+        if bmap is None:
+            return
+        preview.names = {b: _(label) for b, label in bmap.buttons}
+        if self.ctx.can_write(bmap):
+            preview.pickable = set(preview.names)
+        self._register(bmap.id, preview.set_actions)
+        row = self.rows.get(bmap.id)
+        if row is not None and hasattr(row, "pick"):
+            preview.on_select.append(row.pick)
 
     def _art_preview(self) -> Gtk.Widget:
         s = self.session

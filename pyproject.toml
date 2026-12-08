@@ -36,7 +36,7 @@ version = { attr = "hyperx_linux.__version__" }
 include = ["hyperx_linux*"]
 
 [tool.setuptools.package-data]
-hyperx_linux = ["data/hrtf-mit-kemar/*", "data/fonts/*"]
+hyperx_linux = ["data/hrtf-mit-kemar/*", "data/fonts/*", "data/art/*"]
 
 [tool.ruff]
 line-length = 120  # target-version comes from requires-python

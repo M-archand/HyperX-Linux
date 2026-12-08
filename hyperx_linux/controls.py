@@ -123,6 +123,59 @@ KeyGeometry = tuple[tuple[str, tuple[tuple[str, int, int, int, int], ...]], ...]
 
 
 @dataclass(frozen=True)
+class ButtonLabel:
+    """A box naming one button of a DeviceArt, joined to the button by a leader line (NGENUITY's KeyElement
+    and GuidePathSegment). All in canvas units: the box (x, y, w, h), and the leader from `start` on the
+    box's inner edge, level to `corner`, then on to a dot at `end`, on the button."""
+    button: str  # a ButtonMap button id ("right", "middle", "back", "forward"); others ("dpi") can't be picked
+    text: str  # NGENUITY's name for it, shown while the button keeps its own function: "MOUSE 5"
+    box: tuple[float, float, float, float]
+    start: tuple[float, float]
+    corner: tuple[float, float]
+    end: tuple[float, float]
+
+
+@dataclass(frozen=True)
+class DeviceArt:
+    """What a device looks like on its page: a picture or drawing placed in a fixed canvas, with the boxes
+    of its buttons at the sides (NGENUITY's device preview). Everything is in canvas units; the app fits
+    the canvas into its space with one scale factor. `art`: "name.png", a picture in hyperx_linux/data/art,
+    or the name of a drawing in gui/art.py; drawn at `art_rect` (x, y, w, h). `leds`: (x, y, w, h) areas
+    lit in the device's colour, drawn under the art, which lets them show through where it is see-through."""
+    canvas: tuple[float, float]
+    art: str
+    art_rect: tuple[float, float, float, float]
+    leds: tuple[tuple[float, float, float, float], ...] = ()
+    labels: tuple[ButtonLabel, ...] = ()
+
+    MARGIN = (92, 50)  # pixels kept free around the canvas, horizontally and vertically (NGENUITY's)
+
+    def fit(self, width: float, height: float) -> tuple[float, float, float]:
+        """(scale, x, y): the canvas as large as the space less MARGIN allows, centred."""
+        cw, ch = self.canvas
+        scale = max(0.0, min((width - self.MARGIN[0]) / cw, (height - self.MARGIN[1]) / ch))
+        return scale, (width - cw * scale) / 2, (height - ch * scale) / 2
+
+    def label_at(self, x: float, y: float, width: float, height: float) -> ButtonLabel | None:
+        """The label whose box is under the point (x, y) of a space width x height."""
+        scale, ox, oy = self.fit(width, height)
+        if scale <= 0:
+            return None
+        cx, cy = (x - ox) / scale, (y - oy) / scale
+        return next((lb for lb in self.labels if lb.box[0] <= cx <= lb.box[0] + lb.box[2]
+                     and lb.box[1] <= cy <= lb.box[1] + lb.box[3]), None)
+
+
+def leader_points(label: ButtonLabel, bend: float = 0.95):
+    """The leader as NGENUITY draws it: a line from start to A, a quadratic curve around the corner to B,
+    a line on to the end; A and B are `bend` of the way from the start and the end to the corner."""
+    (sx, sy), (cx, cy), (ex, ey) = label.start, label.corner, label.end
+    a = (sx + (cx - sx) * bend, sy + (cy - sy) * bend)
+    b = (ex + (cx - ex) * bend, ey + (cy - ey) * bend)
+    return label.start, a, label.corner, b, label.end
+
+
+@dataclass(frozen=True)
 class KeyRemap(Control):
     """Value: {key id: action text} (keymap.parse_action); keys are (id, label) pairs. With `layouts`
     the app draws the keyboard and keys are picked on it."""

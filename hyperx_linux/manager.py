@@ -13,7 +13,7 @@ from typing import Callable
 
 from . import audio, buttons
 from .config import Config
-from .controls import ButtonMap, Control, Equalizer, KeyColors, KeyRemap, MacroList, Recorder
+from .controls import ButtonMap, Control, DeviceArt, Equalizer, KeyColors, KeyRemap, MacroList, Recorder
 from .drivers import Driver, Kind, Support, find_driver, is_hyperx
 from .hid import HidError, Node, NodeInfo, enumerate_nodes
 from .lock import APP, Busy, DeviceLock
@@ -106,6 +106,10 @@ class Device:
     @property
     def support(self) -> Support:
         return self.driver.support
+
+    @property
+    def art(self) -> DeviceArt | None:
+        return self.driver.art
 
     @property
     def _engines(self) -> list:

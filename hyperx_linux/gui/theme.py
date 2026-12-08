@@ -108,6 +108,7 @@ window.hx-window {{
 .hx-section list, .hx-section list > row {{ background: transparent; border: none; box-shadow: none; }}
 .hx-section list > row {{ border-radius: 4px; padding: 0; }}
 .hx-section list > row:hover {{ background-color: rgba(255, 255, 255, 0.05); }}
+.hx-section list row.hx-picked {{ background-color: alpha(@accent_bg_color, 0.16); }}
 .hx-section list > row:not(:last-child) {{ border-bottom: 1px solid rgba(255, 255, 255, 0.06); }}
 .hx-feature-tab {{ color: #999999; background: transparent; padding: 4px; min-width: 0; min-height: 0; }}
 .hx-feature-tab:hover {{ color: #efefef; background: transparent; }}

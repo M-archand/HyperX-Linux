@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from .. import dpi
 from ..controls import Battery, BatteryValue, Choice, Color, DpiStages, Group, Range
+from . import mouse_layouts
 from .base import Driver, Kind, Support
 
 POLLING = {0: 125, 1: 250, 2: 500, 3: 1000}
@@ -266,6 +267,7 @@ class Dart(DSeriesMouse):
     full_codes = (3,)
     controls = dseries_controls(lift_off=False, battery=True, step=50, low=200)
     sources = DART_SOURCES
+    art = mouse_layouts.DART
 
 
 class DartCable(Dart):
@@ -287,6 +289,7 @@ class HasteWireless(DSeriesMouse):
     has_lift_off = True
     led_zone = 0x00
     controls = dseries_controls(lift_off=True, battery=True, step=100, low=100)  # 53 [6..7] = 1
+    art = mouse_layouts.HASTE_WIRELESS
     sources = ("https://github.com/evan-razzaque/open-pulsefire-haste",)
 
 

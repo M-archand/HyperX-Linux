@@ -1,5 +1,6 @@
 """Device illustrations drawn with cairo, for the device preview (NGENUITY shows product photos; these
-are our own drawings). Each function draws into a w x h box with the device centred."""
+are our own drawings). The kind drawings draw into a w x h box with the device centred; DRAWINGS are the
+drawings a controls.DeviceArt can name, in their own units."""
 from __future__ import annotations
 
 import math
@@ -161,6 +162,82 @@ def generic(cr, w, h, accent=ACCENT):
     cr.restore()
 
 
+def dart(cr, holes=()) -> None:
+    """The Pulsefire Dart from above, in 300 x 526 units (controls.DeviceArt): right-handed, a thumb groove
+    on the left with the two side buttons, the DPI button behind the wheel. `holes` (x, y, w, h) are left
+    open, for the light drawn under the drawing (the wheel's and the logo's LEDs) to show."""
+    import cairo
+    cr.save()
+    cr.move_to(150, 6)
+    cr.curve_to(214, 4, 254, 40, 266, 110)
+    cr.curve_to(277, 180, 291, 300, 285, 400)
+    cr.curve_to(279, 482, 222, 522, 150, 522)
+    cr.curve_to(84, 522, 30, 488, 18, 424)
+    cr.curve_to(10, 372, 22, 330, 34, 300)
+    cr.curve_to(44, 270, 44, 238, 38, 200)
+    cr.curve_to(31, 150, 30, 92, 42, 58)
+    cr.curve_to(60, 18, 100, 6, 150, 6)
+    cr.close_path()
+    outline = cr.copy_path()
+    for x, y, w, h in holes:
+        _round_rect(cr, x, y, w, h, min(w, h) / 2)
+    cr.set_fill_rule(cairo.FILL_RULE_EVEN_ODD)
+    _body(cr, 150, 6, 150, 522, 0.21, 0.05)
+    cr.set_fill_rule(cairo.FILL_RULE_WINDING)
+    # a soft sheen on the hump, inside the outline only
+    cr.new_path()
+    cr.append_path(outline)
+    cr.clip()
+    _glow(cr, 175, 300, 170, (1, 1, 1), 0.07)
+    # the seams: the channel of the wheel, the ends of the buttons
+    cr.set_line_width(2.2)
+    cr.set_source_rgba(0, 0, 0, 0.75)
+    for x in (126, 174):
+        cr.move_to(x, 14)
+        cr.curve_to(x, 90, x, 150, x + (150 - x) * 0.15, 205)
+    cr.move_to(34, 226)
+    cr.curve_to(80, 210, 120, 205, 150, 204)
+    cr.curve_to(190, 205, 240, 210, 280, 228)
+    cr.stroke()
+    cr.set_line_width(1)
+    cr.set_source_rgba(1, 1, 1, 0.06)
+    cr.move_to(34, 229)
+    cr.curve_to(80, 213, 120, 208, 150, 207)
+    cr.curve_to(190, 208, 240, 213, 280, 231)
+    cr.stroke()
+    cr.reset_clip()
+    # side buttons along the thumb groove
+    for y0, y1 in ((150, 214), (220, 290)):
+        cr.move_to(36, y0)
+        cr.curve_to(46, y0 + 10, 48, y1 - 10, 42, y1)
+        cr.set_line_width(9)
+        cr.set_line_cap(cairo.LINE_CAP_ROUND)
+        cr.set_source_rgb(0.10, 0.10, 0.11)
+        cr.stroke_preserve()
+        cr.set_line_width(1.2)
+        cr.set_source_rgba(1, 1, 1, 0.14)
+        cr.stroke()
+    # wheel: dark rubber with ribs, narrower than its LED so the light shows at its edges
+    _round_rect(cr, 141, 62, 18, 70, 8)
+    cr.set_source_rgb(0.07, 0.07, 0.08)
+    cr.fill()
+    cr.set_line_width(1.4)
+    cr.set_source_rgba(1, 1, 1, 0.10)
+    for y in range(68, 130, 6):
+        cr.move_to(143, y)
+        cr.line_to(157, y)
+    cr.stroke()
+    # DPI button
+    _round_rect(cr, 142, 152, 16, 30, 7)
+    cr.set_source_rgb(0.09, 0.09, 0.10)
+    cr.fill_preserve()
+    cr.set_source_rgba(1, 1, 1, 0.16)
+    cr.set_line_width(1.2)
+    cr.stroke()
+    cr.restore()
+
+
+DRAWINGS = {"dart": dart}  # controls.DeviceArt.art names of drawings
 BY_KIND = {"headset": headset, "mouse": mouse, "microphone": microphone}
 
 

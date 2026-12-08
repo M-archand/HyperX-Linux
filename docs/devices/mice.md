@@ -296,6 +296,15 @@ every button edge and on wake; there is no periodic heartbeat.
   on unchanged through uinput. Left click is never remappable; the DPI button is handled by the firmware and
   is not an input event, so it is not offered. Actions: keys, media keys, mouse buttons, macros (once, repeat
   until pressed again, repeat while held), `run:` commands, disabled. No command is sent to the mouse.
+- **Device preview** (`Driver.art`, `hyperx_linux/drivers/mouse_layouts.py`, drawn by
+  `hyperx_linux/gui/mouse.py`): the mouse with a box per button (MOUSE 5, MOUSE 4 on the left; MOUSE
+  RIGHT, MOUSE MIDDLE, DPI on the right), each joined to its button by a leader line, as in NGENUITY's
+  preview. The layout is data: an 800 x 530 canvas, the picture's place in it, the LED areas and, per
+  button, the box and the leader's start, corner and end. Drawn with NGENUITY's rules: fit with a 92 x 50 px
+  margin and one scale, LED areas under the picture (lit in the mouse's colour and brightness), then the
+  picture, the leaders, the boxes. On the Buttons tab a click on a box opens that button's row; a remapped
+  button's box shows its action. Left click is not shown; DPI is shown greyed out, as it is the
+  firmware's. Haste Wireless: a photo whose wheel LED is see-through; Dart: our own drawing (`gui/art.py`).
 - Reads: `46` (link, receiver models), `51 00 00`, `53 00 00` (the whole stage table, min/max, lift-off),
   `50 03` (polling only), `52 00 00` (brightness `[7]`, colour `[8..10]` when the effect nibble is 0).
   Battery polled every 30 s; the `FF 03` event updates the active stage (and the DPI shown, from the last
