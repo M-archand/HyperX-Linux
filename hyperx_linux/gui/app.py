@@ -176,16 +176,17 @@ class App(Adw.Application):
             ("allow_experimental", "Allow experimental drivers",
              "Lets drivers that nobody has tested on real hardware change settings"),
         ):
-            row, switch = compat.switch_row(_(title), _(subtitle), bool(cfg[key]))
-            switch.connect("notify::active", lambda w, _p, k=key: self._set_pref(k, w.get_active()))
+            row = Adw.SwitchRow(title=_(title), subtitle=_(subtitle), active=bool(cfg[key]))
+            row.connect("notify::active", lambda w, _p, k=key: self._set_pref(k, w.get_active()))
             rows.append(row)
         start = autostart.is_enabled(APP_ID) or bool(cfg.data.get("autostart"))
-        row, switch = compat.switch_row(_("Start in the tray at login"), "", start)
-        switch.connect("notify::active", lambda w, _p: self._set_autostart(w.get_active()))
+        row = Adw.SwitchRow(title=_("Start in the tray at login"), active=start)
+        row.connect("notify::active", lambda w, _p: self._set_autostart(w.get_active()))
         rows.append(row)
-        low, spin = compat.spin_row(_("Low battery warning (%)"), "", 5, 50, 5)
-        spin.set_value(cfg["low_battery"])
-        spin.connect("notify::value", lambda w, _p: self._set_pref("low_battery", int(w.get_value())))
+        low = Adw.SpinRow.new_with_range(5, 50, 5)
+        low.set_title(_("Low battery warning (%)"))
+        low.set_value(cfg["low_battery"])
+        low.connect("notify::value", lambda w, _p: self._set_pref("low_battery", int(w.get_value())))
         for row in (*rows, low):
             group.add(row)
         page.add(group)

@@ -95,8 +95,3 @@ def battery_pixmaps(level: int | None, charging: bool, low: bool, dark: bool):
     if cairo is None:
         return None
     return [(n, n, _argb_bytes(_draw(n, level, charging, low, dark))) for n in SIZES]
-
-
-def preview_png(path: str, level: int | None, charging: bool, low: bool, dark: bool, size: int = 64) -> None:
-    if cairo is not None:
-        _draw(size, level, charging, low, dark).write_to_png(path)

@@ -54,9 +54,4 @@ def find_driver(info: NodeInfo) -> type[Driver] | None:
     return next((d for d in DRIVERS if d.match(info)), None)
 
 
-def known_ids() -> list[tuple[int, int, str, type[Driver]]]:
-    return [(vid, pid, variant, d) for d in DRIVERS for vid, pid, variant in d.ids]
-
-
-__all__ = ["DRIVERS", "Driver", "Kind", "Support", "display_name", "find_driver", "is_hyperx", "known_ids",
-           "passive_note"]
+__all__ = ["DRIVERS", "Driver", "Kind", "Support", "display_name", "find_driver", "is_hyperx", "passive_note"]

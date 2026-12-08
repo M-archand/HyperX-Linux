@@ -47,7 +47,7 @@ class ScrollPassthrough:
         if scrolled is None:
             return True  # nothing to scroll, but the wheel still never moves the slider
         adj = scrolled.get_vadjustment()
-        if compat.wheel_units(ctl):
+        if ctl.get_unit() == Gdk.ScrollUnit.WHEEL:  # clicks, not touchpad pixels
             dy *= adj.get_page_size() ** (2 / 3)  # same step as GtkScrolledWindow
         adj.set_value(adj.get_value() + dy)
         return True
@@ -74,26 +74,28 @@ Setter = Callable[[str, object, bool], None]  # (control id, value, live)
 
 
 def toggle(c: C.Toggle, guard: Guard, set_: Setter, _sp):
-    row, switch = compat.switch_row(_(c.title), _(c.subtitle))
-    switch.connect("notify::active", lambda w, _p: guard.active or set_(c.id, w.get_active(), False))
+    row = Adw.SwitchRow(title=_(c.title), subtitle=_(c.subtitle))
+    row.connect("notify::active", lambda w, _p: guard.active or set_(c.id, w.get_active(), False))
 
     def update(v):
         if v is not None:
-            switch.set_active(bool(v))
+            row.set_active(bool(v))
     return row, update
 
 
 def range_(c: C.Range, guard: Guard, set_: Setter, sp: ScrollPassthrough):
     unit = f" {c.unit}" if c.unit else ""
     if (c.max - c.min) / c.step > 120:  # big ranges (DPI): spin button
-        row, spin = compat.spin_row(_(c.title), _(c.subtitle), c.min, c.max, c.step)
+        row = Adw.SpinRow.new_with_range(c.min, c.max, c.step)
+        row.set_title(_(c.title))
+        row.set_subtitle(_(c.subtitle))
         sp.attach(row)
         send = debounce(lambda v: set_(c.id, v, False), 400)
-        spin.connect("notify::value", lambda w, _p: guard.active or send(type(c.step)(w.get_value())))
+        row.connect("notify::value", lambda w, _p: guard.active or send(type(c.step)(w.get_value())))
 
         def update(v):
             if v is not None:
-                spin.set_value(v)
+                row.set_value(v)
         return row, update
 
     # NGENUITY's slider: the title with the value on the right, the slider full width below
@@ -163,7 +165,7 @@ def choice(c: C.Choice, guard: Guard, set_: Setter, _sp):
 
 def color(c: C.Color, guard: Guard, set_: Setter, _sp):
     row = Adw.ActionRow(title=_(c.title), subtitle=_(c.subtitle))
-    button = compat.color_button()
+    button = Gtk.ColorDialogButton(dialog=Gtk.ColorDialog(with_alpha=False), valign=Gtk.Align.CENTER)
     row.add_suffix(button)
     send = debounce(lambda rgb: set_(c.id, rgb, False))
 
@@ -302,11 +304,8 @@ def action(c: C.Action, _guard: Guard, set_: Setter, _sp):
 
 
 def _searchable(dropdown: Gtk.DropDown) -> Gtk.DropDown:
-    try:
-        dropdown.set_expression(Gtk.PropertyExpression.new(Gtk.StringObject, None, "string"))
-        dropdown.set_enable_search(True)
-    except TypeError:
-        pass  # PyGObject < 3.44 can't build GtkExpressions: the list still works, without search
+    dropdown.set_expression(Gtk.PropertyExpression.new(Gtk.StringObject, None, "string"))
+    dropdown.set_enable_search(True)
     return dropdown
 
 

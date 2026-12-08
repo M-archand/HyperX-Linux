@@ -17,7 +17,6 @@ from .. import controls as C  # noqa: E402
 from .. import effects as fx  # noqa: E402
 from .. import keymap  # noqa: E402
 from ..i18n import _  # noqa: E402
-from . import compat  # noqa: E402
 from . import theme  # noqa: E402
 
 SHORT = {
@@ -57,12 +56,6 @@ def short_label(key_id: str) -> str:
 def _rgb(hex_text: str) -> tuple[float, float, float]:
     t = hex_text.lstrip("#")
     return int(t[0:2], 16) / 255, int(t[2:4], 16) / 255, int(t[4:6], 16) / 255
-
-
-def _rgba(hex_text: str) -> Gdk.RGBA:
-    rgba = Gdk.RGBA()  # older PyGObject has no keyword constructor for it
-    rgba.parse(hex_text)
-    return rgba
 
 
 def _hex(rgba: Gdk.RGBA) -> str:
@@ -319,7 +312,7 @@ class SwatchPicker(Gtk.Box):
             self._buttons[hex_] = b
             self.flow.append(b)
         row = Gtk.Box(spacing=8)
-        self.custom = compat.color_button()
+        self.custom = Gtk.ColorDialogButton(dialog=Gtk.ColorDialog(with_alpha=False), valign=Gtk.Align.CENTER)
         self.custom.set_tooltip_text(_("Other color"))
         self.custom.connect("notify::rgba", lambda w, _p: self._pick(_hex(w.get_rgba()), from_custom=True))
         row.append(self.custom)

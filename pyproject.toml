@@ -9,8 +9,8 @@ description = "Linux control panel for HyperX peripherals (unofficial NGENUITY r
 readme = "README.md"
 license = { text = "GPL-3.0-or-later" }
 requires-python = ">=3.12"
-# The CLI only needs the standard library. The window needs PyGObject and pycairo plus GTK 4.6+ and
-# libadwaita 1.1+ from the distribution: install.sh installs all of it (see requirements.txt).
+# The CLI only needs the standard library. The window needs PyGObject and pycairo plus GTK 4.14+ and
+# libadwaita 1.5+ from the distribution: install.sh installs all of it (see requirements.txt).
 dependencies = []
 classifiers = [
   "License :: OSI Approved :: GNU General Public License v3 or later (GPLv3+)",
@@ -20,7 +20,7 @@ classifiers = [
 ]
 
 [project.optional-dependencies]
-gui = ["PyGObject>=3.42", "pycairo>=1.20"]
+gui = ["PyGObject>=3.48", "pycairo>=1.20"]
 
 [project.urls]
 Homepage = "https://github.com/GabrielRoncari/Hyperx-LINUX"

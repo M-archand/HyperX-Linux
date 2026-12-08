@@ -9,6 +9,7 @@ try:
 except (ImportError, ValueError):  # PyGObject, GTK 4 or libadwaita not installed (the CI unit job)
     HAVE_GTK = False
 
+from hyperx_linux import controls as C
 from hyperx_linux.hid import NodeInfo, parse_descriptor
 
 
@@ -77,6 +78,59 @@ class ExtraPages(unittest.TestCase):
         self.manager.errors = {}
         self.rebuild()
         self.assertEqual((self.win._selected, self.win.stack.get_visible_child_name()), ("home", "home"))
+
+
+@unittest.skipUnless(HAVE_GTK, "needs PyGObject with GTK 4 and a display")
+class ControlRows(unittest.TestCase):
+    """Every control of every driver gets a working row on the installed GTK and libadwaita."""
+
+    def sample(self, c):
+        if isinstance(c, C.Toggle):
+            return True
+        if isinstance(c, C.Range):
+            return c.max
+        if isinstance(c, C.Choice):
+            return c.options[-1][0]
+        if isinstance(c, C.Color):
+            return (255, 128, 0)
+        if isinstance(c, C.Info):
+            return "1.0"
+        return None
+
+    def test_rows_build_and_show_values(self):
+        from hyperx_linux import audio, buttons
+        from hyperx_linux.drivers import DRIVERS
+        from hyperx_linux.gui import widgets as W
+        controls = [c for d in DRIVERS for c in d.controls]
+        controls += list(audio.AudioEngine(0x03F0, 1, "Headset", lambda k, v: None).controls)
+        controls += [buttons.button_control({164, 115}, buttons.DEVICE_ACTIONS), buttons.MACROS, buttons.LAST]
+        built = set()
+        for c in controls:
+            if type(c) not in W.BUILDERS:
+                continue  # battery and equalizer have their own widgets on the device page
+            with self.subTest(control=c.id, kind=type(c).__name__):
+                sent = []
+                row, update = W.BUILDERS[type(c)](c, W.Guard(), lambda *a: sent.append(a), W.ScrollPassthrough())
+                self.assertIsInstance(row, Gtk.Widget)
+                update(self.sample(c))
+                built.add(type(c))
+        self.assertTrue({C.Toggle, C.Range, C.Choice, C.Color, C.Info, C.Action} <= built)
+
+    def test_switch_and_spin_rows_send_changes(self):
+        from hyperx_linux.gui import widgets as W
+        sent = []
+        row, update = W.toggle(C.Toggle("t", "T", C.Group.AUDIO), W.Guard(), lambda *a: sent.append(a), None)
+        row.set_active(True)
+        dpi = C.Range("dpi", "DPI", C.Group.PERFORMANCE, min=200, max=16000, step=50)
+        spin, _update = W.range_(dpi, W.Guard(), lambda *a: sent.append(a), W.ScrollPassthrough())
+        self.assertIsInstance(spin, window.Adw.SpinRow)
+        self.assertEqual(sent, [("t", True, False)])
+
+    def test_keyboard_colour_picker_and_theme(self):
+        from hyperx_linux.gui import keyboard, theme
+        picker = keyboard.SwatchPicker(theme.SWATCHES)
+        self.assertIsInstance(picker.custom, Gtk.ColorDialogButton)
+        theme.apply()  # GTK 4.12+ CSS loading
 
 
 if __name__ == "__main__":

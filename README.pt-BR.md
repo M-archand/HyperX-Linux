@@ -87,7 +87,7 @@ pede a sua senha na janela do sistema e o aparelho aparece em instantes.
 |---|---|
 | Ubuntu 24.04+, Debian 13+, Fedora, Arch/Manjaro, openSUSE Tumbleweed, Pop!_OS, Mint 22+, Void, Alpine, Solus… | a linha acima, ou o [install.sh de um clone](#a-partir-de-um-clone) |
 | Gentoo | instale os pacotes abaixo você mesmo e depois rode o install.sh |
-| Debian 12, Ubuntu 22.04 e anteriores, outros sem GTK 4 ou Python 3.12 | [Flatpak](#com-flatpak) |
+| Debian 12, Ubuntu 22.04 e anteriores, RHEL 9, openSUSE Leap 15.6, outros sem Python 3.12 ou GTK 4.14 | [Flatpak](#com-flatpak) |
 | Fedora Silverblue/Kinoite, Bazzite, SteamOS e outros sistemas imutáveis | [Flatpak](#com-flatpak) |
 | NixOS | o install.sh mostra a linha para pôr no `configuration.nix` |
 
@@ -140,9 +140,8 @@ sudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=hi
 Sem systemd, use `udev-rules --group hyperx` e entre no grupo
 (`sudo groupadd -r hyperx && sudo usermod -aG hyperx $USER`).
 
-O instalador foi testado de verdade, instalando as dependências, no Fedora, openSUSE Tumbleweed, Arch, Void e Alpine 3.20. Testado com Python 3.12 a 3.14 e com GTK/libadwaita 4.6/1.1 (Ubuntu 22.04), 4.8/1.2 (Debian 12),
-4.12/1.4 (openSUSE Leap 15.6, RHEL 9) e 4.22/1.9 (versões atuais). Em bibliotecas mais antigas
-alguns widgets são mais simples, mas as funções são as mesmas.
+O instalador foi testado de verdade, instalando as dependências, no Fedora, openSUSE Tumbleweed, Arch, Void e Alpine 3.20. Testado com Python 3.12 a 3.14 e com GTK/libadwaita 4.14/1.5 e PyGObject 3.48 (Ubuntu 24.04,
+Pop!_OS 24.04: as mais antigas suportadas) e 4.22/1.9 (versões atuais).
 
 ## Usar
 

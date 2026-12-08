@@ -15,7 +15,6 @@ from .. import controls as C  # noqa: E402
 from ..catalog import DETECTION_ONLY  # noqa: E402
 from ..drivers import display_name  # noqa: E402
 from ..udev import GROUP, install_command, outdated, root_script, rules, uaccess_supported  # noqa: E402
-from . import compat  # noqa: E402
 from .autostart import IN_FLATPAK  # noqa: E402
 from ..i18n import _  # noqa: E402
 from .home import HomePage  # noqa: E402
@@ -125,18 +124,19 @@ class Window(Adw.ApplicationWindow):
         content.append(header)
         group = None if uaccess_supported() else GROUP
         if not IN_FLATPAK and shutil.which("pkexec") and outdated(group):  # rules from an older version
-            self.rules_banner = compat.banner(_("This version needs updated permissions (headset buttons, "
-                                                "new devices)"), _("Update"), self._update_rules)
+            self.rules_banner = Adw.Banner(title=_("This version needs updated permissions (headset buttons, "
+                                                   "new devices)"), button_label=_("Update"), revealed=True)
+            self.rules_banner.connect("button-clicked", lambda *_a: self._update_rules())
             content.append(self.rules_banner)
         content.append(self.toasts)
         root = Gtk.Box(spacing=8, margin_top=8, margin_bottom=8, margin_start=8, margin_end=8)
         root.append(self.sidebar)
         root.append(content)
         self.set_content(root)
-        if compat.adw(4):  # narrow windows: icons only, like NGENUITY below 1096 px
-            bp = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 1000px"))
-            bp.add_setter(self.sidebar, "collapsed", True)
-            self.add_breakpoint(bp)
+        # narrow windows: icons only, like NGENUITY below 1096 px
+        bp = Adw.Breakpoint.new(Adw.BreakpointCondition.parse("max-width: 1000px"))
+        bp.add_setter(self.sidebar, "collapsed", True)
+        self.add_breakpoint(bp)
         self.rebuild()
 
     # --------------------------------------------------------------- devices

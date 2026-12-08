@@ -146,7 +146,6 @@ button.hx-keycap.hx-current {{ border-color: @accent_bg_color; box-shadow: 0 0 0
 .eq-band label {{ font-size: 11px; font-feature-settings: "tnum"; }}
 levelbar.battery trough {{ min-height: 6px; }}
 levelbar.battery.low block.filled {{ background-color: @error_bg_color; }}
-.compat-banner {{ background-color: alpha({RED}, 0.25); padding: 6px 12px; }}
 """
 
 
@@ -176,6 +175,6 @@ def apply() -> None:
     if compat.gtk(16):  # libadwaita 1.6+ reads CSS variables
         css += ":root {" + "".join(f" --{k.replace('_', '-')}: {v};" for k, v in NAMED.items()) + " }\n"
     provider = Gtk.CssProvider()
-    compat.load_css(provider, css + CSS + SWATCH_CSS)
+    provider.load_from_string(css + CSS + SWATCH_CSS)
     Gtk.StyleContext.add_provider_for_display(Gdk.Display.get_default(), provider,
                                               Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)

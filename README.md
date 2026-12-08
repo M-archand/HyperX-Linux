@@ -85,7 +85,7 @@ password in the system's dialog and the device shows up a moment later.
 |---|---|
 | Ubuntu 24.04+, Debian 13+, Fedora, Arch/Manjaro, openSUSE Tumbleweed, Pop!_OS, Mint 22+, Void, Alpine, Solus… | the line above, or [install.sh from a clone](#from-a-clone) |
 | Gentoo | install the packages below yourself, then install.sh |
-| Debian 12, Ubuntu 22.04 and older, others without GTK 4 or Python 3.12 | [Flatpak](#with-flatpak) |
+| Debian 12, Ubuntu 22.04 and older, RHEL 9, openSUSE Leap 15.6, others without Python 3.12 or GTK 4.14 | [Flatpak](#with-flatpak) |
 | Fedora Silverblue/Kinoite, Bazzite, SteamOS and other immutable systems | [Flatpak](#with-flatpak) |
 | NixOS | install.sh prints the line to add to `configuration.nix` |
 
@@ -144,12 +144,9 @@ Without systemd, use `udev-rules --group hyperx` instead and add yourself to tha
 | | Versions |
 |---|---|
 | Python | 3.12 to 3.14 |
-| GTK / libadwaita | 4.6 / 1.1 (Ubuntu 22.04), 4.8 / 1.2 (Debian 12), 4.12 / 1.4 (openSUSE Leap 15.6, RHEL 9), 4.22 / 1.9 (current releases) |
+| GTK / libadwaita | 4.14 / 1.5 with PyGObject 3.48 (Ubuntu 24.04, Pop!_OS 24.04: the oldest supported), 4.22 / 1.9 (current releases) |
 | Installer | real installs, dependencies included, on Fedora, openSUSE Tumbleweed, Arch, Void and Alpine 3.20 (each then read a real headset); bash, dash and BusyBox; the eudev (group) path in a dry run |
 | Real hardware | Cloud III S Wireless on Pop!_OS 24.04 (COSMIC), installed and as a Flatpak |
-
-Older libraries get simpler widgets with the same features (a fixed sidebar instead of the adaptive
-one, the classic About and Preferences windows).
 
 ## Use
 
