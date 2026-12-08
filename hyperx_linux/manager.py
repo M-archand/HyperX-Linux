@@ -111,19 +111,20 @@ class Session:
         ka = self.driver.keepalive_seconds
         next_ka = time.monotonic() + ka if ka else None
         ka_wait = ka  # doubles on each failed keep-alive (device busy, another tool on it), up to the max
-        tick = min(0.25, ka / 2) if ka else 0.25
         while not self._stop.is_set() and not self.node.closed:
             now = time.monotonic()
             if now >= next_poll:
                 self._safe(self.driver.poll, "poll")
                 next_poll = now + self.driver.poll_seconds
             if next_ka and now >= next_ka:
-                if not self.manager.paused:
+                if not self.manager.paused and self.driver.online is not False:  # not while a wireless one is off
                     ok = self._safe(self.driver.keepalive, "keepalive")
                     ka_wait = ka if ok else min(ka_wait * 2, max(ka, KEEPALIVE_RETRY_MAX))
                 next_ka = now + ka_wait
+            # sleep until the next poll or keep-alive; a job, stop() or an unplug (_on_close) wakes it earlier
+            wait = min(next_poll, next_ka or next_poll) - time.monotonic()
             try:
-                job = self._jobs.get(timeout=tick)
+                job = self._jobs.get(timeout=max(wait, 0))
             except queue.Empty:
                 continue
             if job is None:
@@ -173,6 +174,7 @@ class Session:
         self.manager._emit(self, key, value)
 
     def _on_close(self) -> None:
+        self._jobs.put(None)  # wake the worker so it exits now, not at its next poll
         self.driver.close()
         self._stop_audio()
         self.manager._remove(self)

@@ -1,4 +1,5 @@
 import os
+import queue
 import tempfile
 import threading
 import time
@@ -14,74 +15,157 @@ from hyperx_linux.hid import HidError
 from .fakes import FakeNode
 
 
-class BusyDriver(Driver):
-    """A keyboard whose live-lighting frames are refused (e.g. another tool holds it)."""
-    name = "Busy keyboard"
+class StreamingDriver(Driver):
+    """A keyboard that re-sends its lighting frame every 20 ms."""
+    name = "Streaming keyboard"
     kind = Kind.KEYBOARD
     support = Support.COMMUNITY
     ids = ((0x0951, 0x0001, ""),)
-    keepalive_seconds = 0.01
+    keepalive_seconds = 0.02
 
     def __init__(self, node, notify):
         super().__init__(node, notify)
         self.keepalives = 0
-        self.busy = True
 
     def keepalive(self) -> None:
         self.keepalives += 1
+
+
+class BusyDriver(StreamingDriver):
+    """Its frames are refused (e.g. another tool holds the keyboard)."""
+    keepalive_seconds = 0.01
+
+    def __init__(self, node, notify):
+        super().__init__(node, notify)
+        self.busy = True
+
+    def keepalive(self) -> None:
+        super().keepalive()
         if self.busy:
             raise HidError("device busy")
 
 
-class SessionErrorTests(unittest.TestCase):
+class OfflineMouse(StreamingDriver):
+    """A wireless mouse whose dongle is plugged in but the mouse is off."""
+    kind = Kind.MOUSE
+    wireless = True
+
+    def __init__(self, node, notify):
+        super().__init__(node, notify)
+        self.online = False
+
+
+class IdleDevice(Driver):
+    """Nothing to stream: only polled (battery) every minute, like most headsets."""
+    name = "Idle device"
+    kind = Kind.MOUSE  # a headset would also start the audio engine and button mapper
+    support = Support.COMMUNITY
+    ids = ((0x0951, 0x0002, ""),)
+
+
+class CountingQueue(queue.Queue):
+    def __init__(self):
+        super().__init__()
+        self.waits = 0
+
+    def get(self, block=True, timeout=None):
+        self.waits += 1
+        return super().get(block, timeout)
+
+
+class SessionTestCase(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.manager = manager.Manager(Config(os.path.join(tmp.name, "config.json")))
         self.errors: list[object] = []
         self.manager.on_change = lambda s, k, v: self.errors.append(v) if k == "error" else None
+
+    def session(self, driver_cls) -> manager.Session:
         info = types.SimpleNamespace(path="/dev/hidraw99", usb_path="1-1", vid=0x0951, pid=0x0001)
         with mock.patch.object(manager, "Node", lambda info: FakeNode()):
-            self.session = manager.Session(self.manager, info, BusyDriver)
-        self.driver = self.session.driver
+            return manager.Session(self.manager, info, driver_cls)
+
+    def start(self, session: manager.Session) -> threading.Thread:
+        # daemon: a worker that never exits fails its test instead of hanging the whole run
+        thread = threading.Thread(target=session._run, daemon=True)
+        thread.start()
+        self.addCleanup(lambda: (session._stop.set(), session._jobs.put(None)))
+        return thread
+
+    def run_for(self, session: manager.Session, seconds: float) -> None:
+        thread = self.start(session)
+        time.sleep(seconds)
+        session._stop.set()
+        session._jobs.put(None)
+        thread.join(2)
 
     def shown(self) -> list[object]:
         return [e for e in self.errors if e]
 
+
+class SessionErrorTests(SessionTestCase):
+    def setUp(self):
+        super().setUp()
+        self.s = self.session(BusyDriver)
+        self.driver = self.s.driver
+
     def test_repeated_keepalive_failure_is_reported_once(self):
         for _ in range(20):
-            self.assertFalse(self.session._safe(self.driver.keepalive, "keepalive"))
+            self.assertFalse(self.s._safe(self.driver.keepalive, "keepalive"))
         self.assertEqual(self.shown(), ["device busy"])
 
     def test_other_tasks_succeeding_do_not_repeat_it(self):
         for _ in range(5):
-            self.session._safe(self.driver.keepalive, "keepalive")
-            self.session._safe(self.driver.poll, "poll")
+            self.s._safe(self.driver.keepalive, "keepalive")
+            self.s._safe(self.driver.poll, "poll")
         self.assertEqual(self.shown(), ["device busy"])
 
     def test_reported_again_after_the_task_recovers(self):
-        self.session._safe(self.driver.keepalive, "keepalive")
+        self.s._safe(self.driver.keepalive, "keepalive")
         self.driver.busy = False
-        self.assertTrue(self.session._safe(self.driver.keepalive, "keepalive"))
+        self.assertTrue(self.s._safe(self.driver.keepalive, "keepalive"))
         self.driver.busy = True
-        self.session._safe(self.driver.keepalive, "keepalive")
+        self.s._safe(self.driver.keepalive, "keepalive")
         self.assertEqual(self.shown(), ["device busy", "device busy"])
 
     def test_user_actions_always_report(self):
         for _ in range(2):
-            self.session._safe(self.driver.keepalive)
+            self.s._safe(self.driver.keepalive)
         self.assertEqual(self.shown(), ["device busy", "device busy"])
 
     def test_failing_keepalive_backs_off(self):
-        thread = threading.Thread(target=self.session._run)
-        thread.start()
-        time.sleep(0.6)
-        self.session._stop.set()
-        self.session._jobs.put(None)
-        thread.join(2)
+        self.run_for(self.s, 0.6)
         # every 10 ms would be ~60 attempts; doubling the wait gives ~6
         self.assertLess(self.driver.keepalives, 15)
         self.assertEqual(self.shown(), ["device busy"])
+
+
+class SessionWorkerTests(SessionTestCase):
+    def test_keepalive_keeps_its_rate(self):
+        s = self.session(StreamingDriver)
+        self.run_for(s, 0.4)
+        self.assertGreater(s.driver.keepalives, 10)  # ~20 at 20 ms
+        self.assertLess(s.driver.keepalives, 30)
+
+    def test_no_keepalive_while_a_wireless_device_is_off(self):
+        s = self.session(OfflineMouse)
+        self.run_for(s, 0.2)
+        self.assertEqual(s.driver.keepalives, 0)
+
+    def test_idle_worker_sleeps_until_its_poll(self):
+        s = self.session(IdleDevice)
+        s._jobs = CountingQueue()
+        self.run_for(s, 0.8)
+        self.assertLessEqual(s._jobs.waits, 2)  # a fixed 0.25 s tick would wake it 4 times
+
+    def test_unplug_wakes_the_worker(self):
+        s = self.session(IdleDevice)
+        thread = self.start(s)
+        time.sleep(0.05)
+        s._on_close()
+        thread.join(1)
+        self.assertFalse(thread.is_alive())
 
 
 if __name__ == "__main__":
