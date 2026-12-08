@@ -236,7 +236,7 @@ class MouseButtons(unittest.TestCase):
         # in order, one write per read, the SYN_REPORTs where the kernel put them and none added
         self.assertEqual(virtual.forwarded, [motion + SYN + no_scan, SYN + wheels])
         self.assertEqual(virtual.keys, [])
-        self.assertEqual(m.values["last_button"], "Back button")
+        self.assertEqual(m.values["last_button"], "Rear side button (mouse 4, back)")
 
     def test_left_click_always_passes(self):
         m, virtual, _c, _d = mouse_mapper()

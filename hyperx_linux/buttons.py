@@ -51,12 +51,13 @@ BUTTONS = {
     113: ("mute", "Mute"),
 }
 # Linux key code -> (button id, label) for mice: BTN_RIGHT, BTN_MIDDLE, BTN_SIDE, BTN_EXTRA. Never BTN_LEFT
-# (NGENUITY doesn't offer it either). The ids are keymap.MOUSE_BUTTONS names.
+# (NGENUITY doesn't offer it either). The ids are keymap.MOUSE_BUTTONS names; the labels say where the
+# button is and its usual number, since "back" and "forward" don't say which side button is which.
 MOUSE_BUTTONS = {
-    0x111: ("right", "Right button"),
-    0x112: ("middle", "Middle button"),
-    0x113: ("back", "Back button"),
-    0x114: ("forward", "Forward button"),
+    0x111: ("right", "Right click (mouse 2)"),
+    0x112: ("middle", "Wheel click (mouse 3)"),
+    0x113: ("back", "Rear side button (mouse 4, back)"),
+    0x114: ("forward", "Front side button (mouse 5, forward)"),
 }
 DEVICE_ACTIONS = (("mic-mute", "Mute or unmute the microphone"), ("sidetone", "Microphone monitoring on/off"),
                   ("spatial", "Spatial audio on/off"))
