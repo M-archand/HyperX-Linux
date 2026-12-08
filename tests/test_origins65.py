@@ -233,6 +233,37 @@ class Lighting(unittest.TestCase):
         self.assertEqual(text, "down:lshift, 250ms, down:a, 50ms, up:a, up:lshift")
         self.assertEqual(parse_macro(text)[0].delay_ms, 250)
 
+    def test_a_still_picture_is_refreshed_not_streamed(self):
+        drv, node = keyboard()
+        now = [100.0]
+        frames = lambda: sum(1 for f in node.features if f[1:3] == bytes([0x04, O.CMD_DIRECT]))
+        with unittest.mock.patch.object(O.time, "monotonic", lambda: now[0]):
+            drv.apply("color", (200, 0, 0))
+            self.assertEqual(drv.keepalive_seconds, O.FRAME_SECONDS)  # just changed: follows a dragged colour
+            drv.keepalive()
+            now[0] += O.FRAME_SECONDS
+            drv.keepalive()  # same picture: nothing sent
+            self.assertEqual(frames(), 1)
+            now[0] += O.ACTIVE_SECONDS
+            self.assertEqual(drv.keepalive_seconds, O.STILL_FRAME_SECONDS)
+            drv.keepalive()  # refreshed so the keyboard doesn't fall back to its profile
+            self.assertEqual(frames(), 2)
+            drv.apply("color", (0, 0, 200))
+            drv.keepalive()  # a new picture goes out at once
+            self.assertEqual(frames(), 3)
+            drv.apply("game_mode", True)  # a write: the next frame is sent even though it is the same
+            drv.keepalive()
+            self.assertEqual(frames(), 4)
+
+    def test_moving_effects_keep_the_frame_rate(self):
+        drv, _node = keyboard()
+        drv.apply("effect", "breathing")
+        with unittest.mock.patch.object(O.time, "monotonic", lambda: 1e6):
+            self.assertEqual(drv.keepalive_seconds, O.FRAME_SECONDS)
+            drv.apply("effect", "reactive-fade")  # waits for key presses
+            drv._changed = 0.0
+            self.assertEqual(drv.keepalive_seconds, O.FRAME_SECONDS)
+
 
 class OtherModels(unittest.TestCase):
     """What NGENUITY does differently on the Origins 60, Alloy Origins and Elite 2."""
@@ -261,6 +292,18 @@ class OtherModels(unittest.TestCase):
         live = next(f for f in node.features if f[1:3] == b"\x04\x67")
         data = node.features[node.features.index(live) + 1]
         self.assertEqual((data[1], data[5], data[16]), (3, 1, 1))  # id 3, game mode, the fixed [16]
+
+    def test_alloy_origins_e0_every_half_second_for_a_still_picture(self):
+        drv, node = self.make(O.AlloyOrigins)
+        now = [100.0]
+        with unittest.mock.patch.object(O.time, "monotonic", lambda: now[0]):
+            drv.apply("color", (200, 0, 0))
+            now[0] += O.ACTIVE_SECONDS
+            node.features.clear()
+            for _ in range(8):  # 2 s at the still rate
+                drv.keepalive()
+                now[0] += O.STILL_FRAME_SECONDS
+        self.assertEqual(node.commands().count(O.CMD_KEEPALIVE), 4)
 
     def test_alloy_origins_keepalive_before_writes(self):
         drv, node = self.make(O.AlloyOrigins)

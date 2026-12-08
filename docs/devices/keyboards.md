@@ -168,7 +168,8 @@ PIDs alike.
   `76-77` are empty. Per-key names are in the OpenRGB sources and are not needed for a uniform colour.
 - Keep-alive: sources disagree. alloy-ripple (`0951:16E5`, macOS) says the keyboard forgets in under 1 s
   and sends every 25 ms; hyperx-studio (`03F0:0591`, Linux) says the last frame persists until reboot.
-  OpenRGB resends every 50 ms (Elite 2: 1 s). The driver resends every 0.2 s.
+  OpenRGB resends every 50 ms (Elite 2: 1 s). The driver sends 20 frames/s while the picture moves and
+  re-sends a still one every 0.25 s (see "Live lighting" below).
 - Suspend: hyperx-studio observed that an Origins left in direct mode without frames stops signalling
   remote wakeup (the PC no longer wakes from that keyboard or a mouse on the same controller). Stop
   streaming and release the device before suspend.
@@ -301,9 +302,10 @@ with a reset or flash.
 
 The driver wins in every case below.
 
-- **Keep-alive period.** Family A re-sends every 50 ms (as OpenRGB does), families B and C every 100 ms
-  (one source has an Origins forgetting the frame in under 1 s), family D every 200 ms. Untested on
-  hardware; if a model flickers, shorten its `keepalive_seconds`.
+- **Keep-alive period.** Family A re-sends every 50 ms (as OpenRGB does), family B every 250 ms while the
+  picture is still (one source has an Origins forgetting the frame in under 1 s), family C every 100 ms,
+  family D every 200 ms. Untested on hardware; if a model flickers, shorten its `keepalive_seconds`
+  (family B: `STILL_FRAME_SECONDS`).
 - **Family A packet spacing.** 5 ms between channel packets on the Elite RGB, 10 ms on the FPS RGB (as in
   the FPS RGB capture).
 - **Origins Core packet field order.** The notes' transport sentence puts the index at `buf[2]` and the
@@ -410,6 +412,12 @@ frame minus 16 (`34` at 20 fps). The trigger packet sets a reactive effect the k
 `[1]` `04` fade, `05` explosion, `06` HyperX flame; colours at `[2..4]` and `[6..8]`; `[58]=1` random;
 `[60]` speed (0 fast .. 255 slow). Saving runs: frames, config, profile of the slot (`27+16s`), active
 profile (`57`), key matrix and macros of the slot, live profile (`67`).
+
+Live lighting: the driver sends direct-mode (`F2`) frames at 20 fps while the picture moves (an animation,
+a reactive effect) and for 1 s after a lighting change. A still picture (a static colour, painted keys) is
+only re-sent every 0.25 s (`STILL_FRAME_SECONDS`), about 5 times fewer reports. How long these keyboards
+keep a direct-mode frame has not been measured. If one falls back to its own lighting between refreshes,
+lower `STILL_FRAME_SECONDS`.
 
 Brightness on this keyboard is only the profile byte; NGENUITY doesn't scale colours in software, so the
 hardware value also dims the direct-mode stream.

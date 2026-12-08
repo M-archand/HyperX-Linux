@@ -173,6 +173,13 @@ class SessionWorkerTests(SessionTestCase):
         self.assertGreater(s.driver.keepalives, 10)  # ~20 at 20 ms
         self.assertLess(s.driver.keepalives, 30)
 
+    def test_keepalive_rate_follows_the_driver(self):
+        s = self.session(StreamingDriver)
+        s.driver.keepalive_seconds = 10.0  # e.g. a keyboard showing a still picture
+        s.submit(lambda: setattr(s.driver, "keepalive_seconds", 0.02))  # then an animation starts
+        self.run_for(s, 0.4)
+        self.assertGreater(s.driver.keepalives, 10)
+
     def test_no_keepalive_while_a_wireless_device_is_off(self):
         s = self.session(OfflineMouse)
         self.run_for(s, 0.2)

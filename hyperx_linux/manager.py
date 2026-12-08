@@ -133,22 +133,25 @@ class Session:
     # ----------------------------------------------------------------- worker
     def _run(self) -> None:
         self._safe(self._connect)
-        next_poll = time.monotonic() + self.driver.poll_seconds
-        ka = self.driver.keepalive_seconds
-        next_ka = time.monotonic() + ka if ka else None
-        ka_wait = ka  # doubles on each failed keep-alive (device busy, another tool on it), up to the max
+        last_ka = time.monotonic()
+        next_poll = last_ka + self.driver.poll_seconds
+        retry = None  # after a failed keep-alive (device busy, another tool on it): doubles each time, up to the max
         while not self._stop.is_set() and not self.node.closed:
             now = time.monotonic()
             if now >= next_poll:
                 self._safe(self.driver.poll, "poll")
                 next_poll = now + self.driver.poll_seconds
-            if next_ka and now >= next_ka:
+            # read each time: a driver can change it (a keyboard needs fewer frames for a still picture)
+            ka = self.driver.keepalive_seconds
+            if ka and now >= last_ka + (retry or ka):
                 if not self.manager.paused and self.driver.online is not False:  # not while a wireless one is off
                     ok = self._safe(self.driver.keepalive, "keepalive")
-                    ka_wait = ka if ok else min(ka_wait * 2, max(ka, KEEPALIVE_RETRY_MAX))
-                next_ka = now + ka_wait
+                    retry = None if ok else min((retry or ka) * 2, max(ka, KEEPALIVE_RETRY_MAX))
+                last_ka = now
+                ka = self.driver.keepalive_seconds
+            next_ka = last_ka + (retry or ka) if ka else next_poll
             # sleep until the next poll or keep-alive; a job, stop() or an unplug (_on_close) wakes it earlier
-            wait = min(next_poll, next_ka or next_poll) - time.monotonic()
+            wait = min(next_poll, next_ka) - time.monotonic()
             try:
                 job = self._jobs.get(timeout=max(wait, 0))
             except queue.Empty:

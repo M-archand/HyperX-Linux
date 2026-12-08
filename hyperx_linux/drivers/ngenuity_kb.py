@@ -253,6 +253,10 @@ def model_controls(layout_set, names, fn_layer, fn_lock, reset: bool, verified: 
 
 
 FRAME_SECONDS = 0.05  # NGENUITY streams these keyboards at 20 fps
+# A still picture (static colour, painted keys, a reactive effect between key presses) is only re-sent this
+# often: one source has an Origins forgetting the frame in under 1 s; OpenRGB re-sends the Elite 2 every 1 s.
+STILL_FRAME_SECONDS = 0.25
+ACTIVE_SECONDS = 1.0  # after a change, 20 fps for this long: a colour being dragged follows the pointer
 CMD_WAIT, DATA_WAIT, ACK_TIMEOUT = 0.011, 0.025, 0.5
 # Commands 25 (macros) and 53 (lighting frames) first erase their memory area (~0.45 s measured on the
 # Origins 65) and drop whatever arrives meanwhile; NGENUITY gets past it by waiting for the ack.
@@ -262,7 +266,6 @@ class NgenuityKeyboard(Driver):
     kind = Kind.KEYBOARD
     interfaces = (0,)
     extra_interfaces = (1,)  # acknowledgements and notifications; optional
-    keepalive_seconds = FRAME_SECONDS
     poll_seconds = 10.0
     # model description, overridden per keyboard
     model: ClassVar[str]
@@ -291,6 +294,9 @@ class NgenuityKeyboard(Driver):
         self.remap: dict[str, str] = {}
         self.key_colors: dict[str, tuple[int, int, int]] = {}  # painted keys: shown by the "custom" effect
         self.preview: dict[str, tuple[int, int, int]] | None = None  # colours last sent, for the app to draw
+        self._sent: list | None = None  # the frame last sent, and when
+        self._sent_at = 0.0
+        self._changed = 0.0  # when a setting last changed
         self.macros: dict[str, dict] = {}
         self.profile = bytearray(64)  # last profile read from the active slot
         self._usage_led = {}
@@ -402,6 +408,9 @@ class NgenuityKeyboard(Driver):
 
     # ---------------------------------------------------------------- writes
     def apply(self, control_id, value):
+        self._sent = None  # send the next frame whatever it is: a write may have left direct mode
+        if control_id in ("effect", "color", "color2", "speed", "direction", "key_colors", "brightness"):
+            self._changed = time.monotonic()  # the picture changes: back to 20 fps for a while
         if control_id == "effect":
             self.effect = str(value)
             self._configure_fx()
@@ -580,12 +589,23 @@ class NgenuityKeyboard(Driver):
             frame = [fx.dim(rgb, self.brightness / 100) for rgb in frame]
         return frame
 
+    @property
+    def keepalive_seconds(self) -> float:
+        """20 fps while the picture can move (an animation, a reactive effect) or was just changed;
+        a still picture is only refreshed every STILL_FRAME_SECONDS."""
+        if self.fx.effect.id != "static" or time.monotonic() - self._changed < ACTIVE_SECONDS:
+            return FRAME_SECONDS
+        return STILL_FRAME_SECONDS
+
     def keepalive(self) -> None:
         if not self.streaming:
             self.preview = None
             return
-        frame = self._paint(self.fx.frame(time.monotonic()))
-        self._show(frame)
+        now = time.monotonic()
+        frame = self._paint(self.fx.frame(now))
+        if frame != self._sent or now - self._sent_at >= STILL_FRAME_SECONDS - FRAME_SECONDS / 2:
+            self._show(frame)
+            self._sent, self._sent_at = frame, now
         level = self.values.get("brightness", 100) / 100 if self.hardware_brightness else 1.0
         self.preview = {k.id: fx.dim(frame[k.led], level) if level < 1 else frame[k.led] for k in self.layout}
 
@@ -788,7 +808,7 @@ class AlloyOrigins(_FullSize):
 
     def keepalive(self) -> None:
         now = time.monotonic()
-        if self.streaming and now - self._last_keepalive >= 0.5:
+        if self.streaming and now - self._last_keepalive >= 0.5 - FRAME_SECONDS / 2:  # every 0.5 s at 20 or 4 fps
             buf = bytearray(65)
             buf[1], buf[2] = 0x04, CMD_KEEPALIVE
             self.node.set_feature(bytes(buf))
