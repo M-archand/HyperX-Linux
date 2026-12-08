@@ -333,13 +333,17 @@ class Manager:
             info, driver_cls = match
             try:
                 session = Session(self, info, driver_cls)
-            except HidError as e:
+            except Exception as e:  # one broken device must not keep the others from connecting
+                error = str(e) if isinstance(e, HidError) else f"{type(e).__name__}: {e}"
                 with self._lock:
                     self._failed[key] = info
-                    new = self._errors.get(key) != str(e)
-                    self._errors[key] = str(e)
-                if new:
-                    log.warning("%s: %s", info.usb_id, e)
+                    new = self._errors.get(key) != error
+                    self._errors[key] = error
+                if new:  # once per new error: the scan retries every SCAN_SECONDS
+                    if isinstance(e, HidError):
+                        log.warning("%s: %s", info.usb_id, e)
+                    else:
+                        log.exception("%s: starting %s failed", info.usb_id, driver_cls.__name__)
                     changed = True
                 continue
             with self._lock:

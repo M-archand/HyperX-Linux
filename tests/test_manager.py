@@ -277,6 +277,28 @@ class ManagerScanTests(unittest.TestCase):
         self.assertEqual((m.errors, m.failed), ({}, {}))
         self.assertEqual(errors, {"1-2": "no permission on /dev/hidraw5"})  # a copy: the GUI's stays whole
 
+    def test_a_broken_device_does_not_stop_the_others(self):
+        m = self.manager()
+        broken = types.SimpleNamespace(path="/dev/hidraw5", usb_path="1-1", usb_id="0951:0001", vid=0x0951, pid=1)
+        good = types.SimpleNamespace(path="/dev/hidraw6", usb_path="1-2", usb_id="0951:0002", vid=0x0951, pid=2)
+        started = []
+
+        def session(mgr, info, driver_cls):
+            if info is broken:
+                raise TypeError("bad constructor")
+            return types.SimpleNamespace(name="Good", driver_id="StreamingDriver", support=Support.VERIFIED,
+                                         start=lambda: started.append(info))
+        with mock.patch.object(manager, "enumerate_nodes", lambda: [broken, good]), \
+                mock.patch.object(manager, "find_driver", lambda n: StreamingDriver), \
+                mock.patch.object(manager, "Session", session), self.assertLogs(manager.log) as logs:
+            m.scan_once()
+            m.scan_once()  # retried, but logged once
+        self.assertEqual(started, [good])
+        self.assertEqual(list(m.sessions), ["1-2"])
+        self.assertEqual(m.errors, {"1-1": "TypeError: bad constructor"})
+        self.assertIs(m.failed["1-1"], broken)
+        self.assertEqual(sum("starting StreamingDriver failed" in r.getMessage() for r in logs.records), 1)
+
     def test_readers_get_copies(self):
         m = self.manager()
         m.errors["x"] = "y"
