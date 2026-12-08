@@ -16,6 +16,7 @@ from .drivers import Driver, Kind, Support, find_driver
 from .hid import HidError, Node, NodeInfo, enumerate_nodes
 
 SCAN_SECONDS = 2.0
+KEEPALIVE_RETRY_MAX = 2.0  # seconds between keep-alives while the device keeps refusing them
 
 
 class Session:
@@ -26,6 +27,7 @@ class Session:
         self.info = info
         self.key = info.usb_path or info.path
         self.error: str | None = None
+        self._failing: dict[str, str] = {}  # repeating task (poll, keepalive) -> its error, reported once
         self.node = Node(info)
         self.driver = driver_cls(self.node, self._on_driver_change)
         self.node.listeners.append(self.driver.handle_input)
@@ -108,16 +110,18 @@ class Session:
         next_poll = time.monotonic() + self.driver.poll_seconds
         ka = self.driver.keepalive_seconds
         next_ka = time.monotonic() + ka if ka else None
+        ka_wait = ka  # doubles on each failed keep-alive (device busy, another tool on it), up to the max
         tick = min(0.25, ka / 2) if ka else 0.25
         while not self._stop.is_set() and not self.node.closed:
             now = time.monotonic()
             if now >= next_poll:
-                self._safe(self.driver.poll)
+                self._safe(self.driver.poll, "poll")
                 next_poll = now + self.driver.poll_seconds
             if next_ka and now >= next_ka:
                 if not self.manager.paused:
-                    self._safe(self.driver.keepalive)
-                next_ka = now + ka
+                    ok = self._safe(self.driver.keepalive, "keepalive")
+                    ka_wait = ka if ok else min(ka_wait * 2, max(ka, KEEPALIVE_RETRY_MAX))
+                next_ka = now + ka_wait
             try:
                 job = self._jobs.get(timeout=tick)
             except queue.Empty:
@@ -126,15 +130,24 @@ class Session:
                 break
             self._safe(job)
 
-    def _safe(self, fn: Callable[[], None]) -> None:
+    def _safe(self, fn: Callable[[], None], task: str | None = None) -> bool:
+        """Run fn and report a failure as an "error" event. A repeating task (poll, keepalive) reports
+        each error once, until that task succeeds or fails differently: no toast per keep-alive frame."""
         try:
             fn()
-            if self.error:
-                self.error = None
-                self.manager._emit(self, "error", None)
         except (HidError, OSError, ValueError, KeyError, IndexError) as e:
             self.error = str(e)
-            self.manager._emit(self, "error", self.error)
+            if task is None or self._failing.get(task) != self.error:
+                self.manager._emit(self, "error", self.error)
+            if task is not None:
+                self._failing[task] = self.error
+            return False
+        if task is not None:
+            self._failing.pop(task, None)
+        if self.error:
+            self.error = None
+            self.manager._emit(self, "error", None)
+        return True
 
     def _connect(self) -> None:
         self.driver.refresh()
