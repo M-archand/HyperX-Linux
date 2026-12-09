@@ -182,7 +182,9 @@ class Page(unittest.TestCase):
             values={"color": (0, 255, 0), "brightness": 100, "buttons": {"back": "media:play-pause"}},
             name=HasteWireless.name, variant="2.4 GHz dongle", support=Support.VERIFIED, kind=Kind.MOUSE,
             art=HasteWireless.art, can_write=lambda c: True, writable=True, online=True,
-            driver_id="HasteWireless")
+            driver_id="HasteWireless",
+            # the Settings tab (Save to mouse) shows the device rows too
+            info=types.SimpleNamespace(usb_id="03f0:028e", path="/dev/hidraw-test", interface=2, bcd_device=None))
         self.page = DevicePage(self.session, lambda _s, cid, v, live: self.sent.append((cid, v)),
                                lambda: 20, lambda _s, _n: None)
         self.preview = self.page.mouse

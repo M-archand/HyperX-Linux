@@ -161,7 +161,8 @@ class SensorPanel(Gtk.Box):
                                tooltip_text=_("The DPI button on the mouse cycles through the enabled stages. "
                                               "Click a stage to change its DPI and color, click its dot to "
                                               "switch to it now, right-click it to disable or reset it. "
-                                              "Changes last until the mouse is turned off.")))
+                                              "Changes last until the mouse is turned off, unless you save "
+                                              "them to the mouse.")))
         row.set_vexpand(True)  # the DPI row in the middle of the space under the cards
         row.set_valign(Gtk.Align.CENTER)
         self.left = section("", cards, Gtk.Separator(margin_top=6, margin_bottom=2), row, scroll=False)

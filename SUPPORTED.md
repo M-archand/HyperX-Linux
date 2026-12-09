@@ -48,8 +48,8 @@ click; nothing is written to the mouse.
 | microphone | HyperX QuadCast 2 | `03f0:09af` | experimental | brightness |
 | microphone | HyperX QuadCast 2 S | `03f0:02b5` | community | color, brightness |
 | mouse | HyperX Pulsefire Core | `0951:16de, 03f0:0d8f` | community | color, brightness |
-| mouse | HyperX Pulsefire Dart | `0951:16e1, 03f0:068e` | community | battery, dpi, dpi-stage, dpi-stages, polling, color, brightness |
-| mouse | HyperX Pulsefire Dart (USB cable) | `0951:16e2, 03f0:088e` | community | battery, dpi, dpi-stage, dpi-stages, polling, color, brightness |
+| mouse | HyperX Pulsefire Dart | `0951:16e1, 03f0:068e` | community | battery, dpi, dpi-stage, dpi-stages, polling, color, brightness, save-to-mouse |
+| mouse | HyperX Pulsefire Dart (USB cable) | `0951:16e2, 03f0:088e` | community | battery, dpi, dpi-stage, dpi-stages, polling, color, brightness, save-to-mouse |
 | mouse | HyperX Pulsefire FPS Pro | `0951:1729, 03f0:0693` | experimental | polling, color |
 | mouse | HyperX Pulsefire FPS Pro | `0951:16d7, 03f0:0e8f` | experimental | color, brightness |
 | mouse | HyperX Pulsefire Haste 2 | `03f0:0b97` | community | dpi, dpi-stage, polling, color, brightness |
@@ -62,8 +62,8 @@ click; nothing is written to the mouse.
 | mouse | HyperX Pulsefire Haste 2 S Wireless (USB cable) | `03f0:0ab8` | experimental | battery, dpi, dpi-stage, polling, lift-off, color, brightness |
 | mouse | HyperX Pulsefire Haste 2 Wireless | `03f0:0f98, 03f0:0299` | community | battery, dpi, dpi-stage, polling, lift-off, color, brightness |
 | mouse | HyperX Pulsefire Haste 2 Wireless (USB cable) | `03f0:0d97, 03f0:0f97` | community | battery, dpi, dpi-stage, polling, lift-off, color, brightness |
-| mouse | HyperX Pulsefire Haste Wireless | `03f0:028e` | verified | battery, dpi, dpi-stage, dpi-stages, polling, lift-off, color, brightness |
-| mouse | HyperX Pulsefire Haste Wireless (USB cable) | `03f0:048e` | community | battery, dpi, dpi-stage, dpi-stages, polling, lift-off, color, brightness |
+| mouse | HyperX Pulsefire Haste Wireless | `03f0:028e` | verified | battery, dpi, dpi-stage, dpi-stages, polling, lift-off, color, brightness, save-to-mouse |
+| mouse | HyperX Pulsefire Haste Wireless (USB cable) | `03f0:048e` | community | battery, dpi, dpi-stage, dpi-stages, polling, lift-off, color, brightness, save-to-mouse |
 | mouse | HyperX Pulsefire Raid | `0951:16e4, 03f0:0290` | community | color, brightness |
 | mouse | HyperX Pulsefire Saga | `03f0:0ebe` | experimental | dpi, dpi-stage, polling, lift-off, color, brightness |
 | mouse | HyperX Pulsefire Saga Pro | `03f0:06bf` | community | battery, dpi, dpi-stage, polling, lift-off, color, brightness |

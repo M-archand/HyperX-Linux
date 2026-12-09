@@ -243,8 +243,13 @@ PT_BR = {
     'Reset to default': 'Restaurar padrão',
     'More': 'Mais',
     'Stage color': 'Cor do estágio',
-    'The DPI button on the mouse cycles through the enabled stages. Click a stage to change its DPI and color, click its dot to switch to it now, right-click it to disable or reset it. Changes last until the mouse is turned off.': 'O botão de DPI do mouse alterna entre os estágios ativos. Clique em um estágio para mudar o DPI e a cor, clique no ponto para usá-lo agora, clique com o botão direito para desativá-lo ou restaurá-lo. As mudanças valem até o mouse ser desligado.',
+    'The DPI button on the mouse cycles through the enabled stages. Click a stage to change its DPI and color, click its dot to switch to it now, right-click it to disable or reset it. Changes last until the mouse is turned off, unless you save them to the mouse.': 'O botão de DPI do mouse alterna entre os estágios ativos. Clique em um estágio para mudar o DPI e a cor, clique no ponto para usá-lo agora, clique com o botão direito para desativá-lo ou restaurá-lo. As mudanças valem até o mouse ser desligado, a menos que você as salve no mouse.',
     'Lift-off distance': 'Distância de lift-off',
+    'Save to mouse': 'Salvar no mouse',
+    'The mouse keeps its DPI stages, polling rate and color without the app':
+        'O mouse mantém os estágios de DPI, a taxa de polling e a cor sem o app',
+    'This overwrites the settings stored in the mouse. Button remaps and macros stay on the computer and are not saved.':
+        'Isso substitui as configurações gravadas no mouse. Os remapeamentos de botões e os macros ficam no computador e não são salvos.',
     'Game / chat balance': 'Equilíbrio jogo / chat',
     '−5 all game, +5 all chat': '−5 só jogo, +5 só chat',
     'Equalizer preset': 'Preset do equalizador',

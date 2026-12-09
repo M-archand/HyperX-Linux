@@ -3,15 +3,23 @@
 64-byte output reports without a report id ([0] = opcode). Accepted commands come back as an echo
 of the request with the read fields filled in; errors as <first 3 bytes> 02 EC <code>
 (code 5 through the receiver = mouse asleep or out of range). The Haste Wireless answers every write
-with that frame: code AC = accepted, 00 = refused. Writes D0-DF only change RAM;
-DE (save to EEPROM) is never sent. Full notes: docs/devices/mice.md
+with that frame: code AC = accepted, 00 = refused. The settings writes (D0-D3) only change RAM.
+
+DE (save to EEPROM) is sent only by the explicit "Save to mouse" action (save_to_mouse), once per run, as
+NGENUITY Legacy 2.38's "Save to Mouse" button does: never on connect, in refresh/poll/keepalive or after a
+change. On the Haste Wireless that action first makes RAM match the app and uploads the lighting as one
+frame (D2 with effect 4x, six DA pages, D9, DB 55 / DB AA), then sends DE FF and waits for the mouse's DE
+input report; on the Dart it sends the colour as a static D2 effect, then DE FF. Full notes:
+docs/devices/mice.md
 """
 from __future__ import annotations
 
+import logging
 import threading
+import time
 
 from .. import dpi
-from ..controls import Battery, BatteryValue, Choice, Color, DpiStages, Group, Range
+from ..controls import Action, Battery, BatteryValue, Choice, Color, DpiStages, Group, Range
 from . import mouse_layouts
 from .base import Driver, Kind, Support
 
@@ -19,6 +27,8 @@ POLLING = {0: 125, 1: 250, 2: 500, 3: 1000}
 ERR_LINK_DOWN = 0x05
 ACK = 0xAC  # Haste Wireless: "<op> <sub> <index> 02 EC AC" = the write was accepted
 EVENT = 0xFF
+
+log = logging.getLogger(__name__)
 
 
 class DSeriesMouse(Driver):
@@ -30,6 +40,8 @@ class DSeriesMouse(Driver):
     held_controls = frozenset({"color", "brightness"})  # only while live_color_reverts: keepalive_seconds
     has_lift_off = False
     host_buttons = True  # remaps and macros happen on the computer (buttons.py); D4/D5/D6 are never sent
+    save_timeout = 3.0  # Save to mouse: how long to wait for the mouse to confirm DE FF (NGENUITY Legacy: 3 s)
+    _sleep = staticmethod(time.sleep)  # every pause of Save to mouse goes through it (tests replace it)
 
     @classmethod
     def match_interface(cls, info):
@@ -61,17 +73,23 @@ class DSeriesMouse(Driver):
         self._battery_lock = threading.Lock()
         self._battery_seq = 0
         self._battery: tuple[int, int, int | None] | None = None
+        # Save to mouse: _save_started is time.monotonic() while it runs and None otherwise (it also pauses the
+        # colour keepalive). The node's reader thread (handle_input) puts the mouse's DE report in _save_reply,
+        # then sets _save_done; the session worker clears both right before it sends DE FF
+        self._save_done = threading.Event()
+        self._save_reply: bytes | None = None
+        self._save_started: float | None = None
 
     @property
     def keepalive_seconds(self):
         return 0.5 if self.live_color_reverts else None
 
     # ------------------------------------------------------------- transport
-    def _cmd(self, *data: int) -> bytes | None:
+    def _cmd(self, *data: int, timeout: float = 1.0) -> bytes | None:
         """Send one command and return its echo; None on error frames or timeout."""
         pkt = bytes(data) + bytes(64 - len(data))
         reply = self.node.request(lambda: self.node.write(b"\x00" + pkt),
-                                  lambda r: len(r) >= 6 and r[:3] == pkt[:3], timeout=1.0)
+                                  lambda r: len(r) >= 6 and r[:3] == pkt[:3], timeout=timeout)
         if reply is None:
             return None
         if reply[3] == 0x02 and reply[4] == 0xEC and reply[5] != ACK:
@@ -79,6 +97,11 @@ class DSeriesMouse(Driver):
                 self.set_online(False)
             return None
         return reply
+
+    def _write(self, *data: int) -> None:
+        """Send one packet and wait for nothing (the lighting upload and DE FF of Save to mouse, as NGENUITY
+        Legacy sends them: the pauses between them are the save sequence's own)."""
+        self.node.send(b"\x00" + bytes(data) + bytes(64 - len(data)), gap=0)
 
     # ----------------------------------------------------------------- reads
     def refresh(self) -> None:
@@ -88,17 +111,36 @@ class DSeriesMouse(Driver):
             if not self.online:
                 return
         self._read_battery()
+        self._read_settings()
+
+    def _read_settings(self) -> None:
+        """53 00 00 (the stage table), 50 03 (polling) and 52 00 00 (brightness, colour): read on refresh()
+        and again after Save to mouse."""
         self._read_dpi()
         cfg = self._cmd(0x50, 0x03)
         if cfg and cfg[self.polling_offset] in POLLING:
             self.set_value("polling", POLLING[cfg[self.polling_offset]])
         led = self._cmd(0x52, 0x00, 0x00)
         if led:
-            self._brightness = min(100, led[7])
-            self.set_value("brightness", self._brightness)
-            if led[4] >> 4 == 0:  # static effect: the colour is meaningful
+            effect = led[4] >> 4
+            # effect 4 plays the frames Save to mouse uploaded: stored at brightness 0x64 (full) with the colour
+            # already scaled by the app's brightness, so the app's brightness stays
+            if effect != 4:
+                self._brightness = min(100, led[7])
+                self.set_value("brightness", self._brightness)
+            if effect == 0:  # static effect: the colour is meaningful
                 self._color = (led[8], led[9], led[10])
                 self.set_value("color", self._color)
+
+    def _check_link(self) -> None:
+        """Receiver models: 46, so a save never starts while the mouse is off or out of range."""
+        if not self.wireless:
+            return
+        link = self._cmd(0x46)
+        connected = bool(link and link[3] == 0x01 and link[4] == 0x01)
+        self.set_online(connected)
+        if not connected:
+            raise ValueError("the mouse is off or out of range")
 
     def poll(self) -> None:
         if self.wireless:
@@ -225,6 +267,12 @@ class DSeriesMouse(Driver):
             self._brightness = max(0, min(100, int(value)))
             self._send_led()
             self.set_value("brightness", self._brightness)
+        elif control_id == "save_to_mouse":
+            try:
+                self.save_to_mouse()
+            finally:
+                self._save_started = None
+                self.set_value("save_to_mouse", None)
         else:
             raise KeyError(control_id)
 
@@ -274,14 +322,56 @@ class DSeriesMouse(Driver):
 
     @property
     def streaming(self) -> bool:
-        return self.live_color_reverts and self._color is not None
+        return self.live_color_reverts and self._color is not None and self._save_started is None
 
     def keepalive(self) -> None:
+        if self._save_started is not None:
+            return  # Save to mouse runs: no live D2 between its packets
         if self.live_color_reverts:
             self._send_led()
 
+    # ----------------------------------------------------------------- save
+    def _progress(self, percent: int) -> None:
+        self.set_value("save_to_mouse", percent)
+
+    def _not_confirmed(self) -> ValueError:
+        return ValueError(f"the mouse did not confirm the save within {self.save_timeout:g} s; check its settings "
+                          "after switching it off and on")
+
+    def save_to_mouse(self) -> None:
+        """Save to mouse on the Dart, as NGENUITY Legacy 2.38's "Save to Mouse": the colour as the mouse's
+        built-in static effect (D2, its reply read), then DE FF (every block from RAM to the EEPROM) with its
+        reply, about 1 s, and the settings read again. The DPI stages and polling rate are already in RAM.
+        The only place DE is sent, once per run; apply() ends the run (progress None)."""
+        self._check_link()
+        if self._color is None:
+            raise ValueError("pick a color first: the mouse stores it as its lighting")
+        self._save_started = time.monotonic()
+        self._progress(0)
+        r, g, b = self._color
+        if self._cmd(0xD2, self.led_zone, 0x00, 0x08, r, g, b, r, g, b, self._brightness, 0x00) is None:
+            raise ValueError("the mouse refused the color (D2); nothing was saved")
+        self._progress(10)
+        reply = self._cmd(0xDE, 0xFF, timeout=self.save_timeout)
+        self._progress(20)
+        for step in range(1, 11):  # Legacy: 100 x 10 ms
+            self._sleep(0.1)
+            self._progress(20 + 8 * step)
+        log.info("save to mouse: DE reply %s", reply[:12].hex(" ") if reply else None)
+        self._read_settings()
+        if reply is None:
+            raise self._not_confirmed()
+
     # ---------------------------------------------------------------- events
     def handle_input(self, report: bytes) -> None:
+        started = self._save_started
+        if started is not None:
+            # Save to mouse runs: every report is logged (to check the sequence on hardware), and a DE report
+            # (any, as NGENUITY Legacy takes it) ends the wait for the EEPROM write. Outside a save DE is ignored
+            log.info("save to mouse: +%d ms: %s", (time.monotonic() - started) * 1000, bytes(report[:12]).hex(" "))
+            if report and report[0] == 0xDE:
+                self._save_reply = bytes(report)
+                self._save_done.set()
         if len(report) >= 5 and report[0] == EVENT and report[1] == 0x03:
             if self.wireless:
                 self.set_online(report[4] != 0)
@@ -300,6 +390,12 @@ class DSeriesMouse(Driver):
                         self._battery_seq += 1
                 if old is not None:
                     self._publish_battery()
+
+
+SAVE_TO_MOUSE = Action("save_to_mouse", "Save to mouse", Group.SYSTEM,
+                       "The mouse keeps its DPI stages, polling rate and color without the app", button="Save",
+                       confirm="This overwrites the settings stored in the mouse. Button remaps and macros stay on "
+                               "the computer and are not saved.", experimental=True)
 
 
 def dseries_controls(lift_off: bool, battery: bool, step: int, low: int):
@@ -321,12 +417,17 @@ def dseries_controls(lift_off: bool, battery: bool, step: int, low: int):
     ctrls += [
         Color("color", "Color", Group.LIGHTING, persist=True),
         Range("brightness", "Brightness", Group.LIGHTING, min=0, max=100, step=1, unit="%"),
+        SAVE_TO_MOUSE,
     ]
     return tuple(ctrls)
 
 
 DART_SOURCES = ("https://github.com/santeri3700/hyperx_pulsefire_dart_reverse_engineering",
                 "https://github.com/Kota0674/pulsedart")
+# NGENUITY Legacy 2.38, static analysis of its NGenuity2Helper.exe: the Save to Mouse sequence of both mice
+# (docs/ngenuity-catalog.md has the hashes)
+NGENUITY_LEGACY = (
+    "https://files.hyperx.com/software-installers/Ngenuity_Installer/HyperX_NGENUITY_Installer_2.38.0.0.exe")
 
 
 class Dart(DSeriesMouse):
@@ -339,7 +440,7 @@ class Dart(DSeriesMouse):
     charging_codes = (1, 2)  # 2: powered through another path (ChargePlay/Qi)
     full_codes = (3,)
     controls = dseries_controls(lift_off=False, battery=True, step=50, low=200)
-    sources = DART_SOURCES
+    sources = (*DART_SOURCES, NGENUITY_LEGACY)
     art = mouse_layouts.DART
 
 
@@ -363,7 +464,90 @@ class HasteWireless(DSeriesMouse):
     led_zone = 0x00
     controls = dseries_controls(lift_off=True, battery=True, step=100, low=100)  # 53 [6..7] = 1
     art = mouse_layouts.HASTE_WIRELESS
-    sources = ("https://github.com/evan-razzaque/open-pulsefire-haste",)
+    sources = ("https://github.com/evan-razzaque/open-pulsefire-haste", NGENUITY_LEGACY)
+
+    def save_to_mouse(self) -> None:
+        """Save to mouse, as NGENUITY Legacy 2.38's "Save to Mouse" (its Sync command): make RAM match the app,
+        upload the colour as a one-frame animation (the mouse plays its stored animation, not a static colour),
+        DE FF, wait for the mouse's DE report, then read the settings again. Everything is checked before the
+        first write, and a refused RAM write stops before the lighting and DE. The only place DE, D9, DA and DB
+        are sent, once per run; apply() ends the run (progress None)."""
+        self._check_link()
+        table = self._dpi_table()
+        if table is None:
+            self._read_dpi()
+            table = self._dpi_table()
+            if table is None:
+                raise ValueError("the DPI stages have not been read from the mouse yet")
+        hz = self.values.get("polling")
+        if hz not in POLLING.values():
+            raise ValueError("the polling rate has not been read from the mouse yet")
+        lift = self.values.get("lift_off")
+        if lift not in (1, 2):
+            raise ValueError("the lift-off distance has not been read from the mouse yet")
+        if self._color is None:
+            raise ValueError("pick a color first: the mouse stores it as its lighting")
+        self._save_started = time.monotonic()  # pauses the colour keepalive
+        self._progress(0)
+
+        # RAM = what the app shows, in Legacy's DPI apply order (without its DE 03); every write acknowledged
+        mask = dpi.mask(table)
+        cmds = [(0xD3, 0x01, 0x00, 0x01, mask)]
+        for i, stage in enumerate(table["stages"]):
+            if mask >> i & 1:
+                steps = stage["dpi"] // self.dpi_unit
+                cmds += [(0xD3, 0x02, i, 0x02, steps & 0xFF, steps >> 8), (0xD3, 0x03, i, 0x03, *stage["color"])]
+        code = next(c for c, v in POLLING.items() if v == hz)
+        cmds += [(0xD3, 0x05, 0x00, 0x01, lift, lift), (0xD3, 0x00, 0x00, 0x01, table["active"]),
+                 (0xD0, 0x00, 0x00, 0x01, code)]
+        for cmd in cmds:
+            if self._cmd(*cmd) is None:
+                self._read_dpi()
+                raise ValueError("the mouse refused %02X %02X; nothing was saved" % cmd[:2])
+        self._progress(10)
+
+        # the lighting: effect 4 (play the uploaded frames) with one frame, the colour scaled by brightness as
+        # Legacy does (HSV value x brightness / 100, rounded half to even like Python's round)
+        frame = tuple(round(c * self._brightness / 100) for c in self._color)
+        self._write(0xD2, 0x00, 0x40, 0x08, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x64, 0x00)
+        self._sleep(0.05)
+        self._progress(15)
+        for page in range(6):  # always six pages of 20 frames (R G B each); only frame 0 is used
+            data = bytearray(60)
+            if page == 0:
+                data[0:3] = bytes(frame)
+            self._write(0xDA, 0x01, page, 0x3C, *data)
+            self._sleep(0.1)
+            self._progress(20 + 5 * page)
+        self._write(0xD9, 0x00, 0x00, 0x03, 0x55, 0x01, 0x23)  # 1 frame, 35 ms per frame (1000 / 20 - 15)
+        self._sleep(0.01)
+        self._progress(50)
+        self._write(0xDB, 0x55)  # start / commit of the lighting store (inferred), only as this pair
+        self._sleep(0.5)
+        self._progress(55)
+        self._write(0xDB, 0xAA)
+        self._progress(60)
+
+        # DE FF: every block from RAM to the EEPROM; the mouse ends it with a DE input report (handle_input)
+        self._save_reply = None
+        self._save_done.clear()
+        self._write(0xDE, 0xFF)
+        self._sleep(0.01)
+        self._progress(65)
+        got = self._save_done.wait(self.save_timeout)
+        self._progress(70)
+        self._sleep(2.0)  # Legacy waits 3 s more, report or not
+        self._progress(90)
+        self._sleep(1.0)
+        self._progress(100)
+        reply = self._save_reply
+        log.info("save to mouse: %s, DE report %s", "confirmed" if got else "no DE report",
+                 reply[:12].hex(" ") if reply else None)
+        self._read_settings()
+        if not got:
+            raise self._not_confirmed()
+        if reply is not None and len(reply) >= 6 and reply[3] == 0x02 and reply[4] == 0xEC and reply[5] != ACK:
+            raise ValueError("the mouse refused the save (code %02X)" % reply[5])
 
 
 class HasteWirelessCable(HasteWireless):
