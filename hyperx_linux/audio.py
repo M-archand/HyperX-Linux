@@ -373,8 +373,10 @@ def mic_config(m: MicSettings, source: str, sink: str | None, name: str, label: 
 
 
 # ------------------------------------------------------------ PipeWire state
-def pw_objects() -> list[dict]:
-    r = _run(["pw-dump"])
+def pw_objects(name: str | None = None) -> list[dict]:
+    """The PipeWire objects, from pw-dump; with a name, only that node: a much smaller dump to parse.
+    (A pw-dump that ignores the name dumps everything, which node_id() still searches.)"""
+    r = _run(["pw-dump", *([name] if name else [])])
     try:
         return json.loads(r.stdout or "[]") if r else []
     except ValueError:
@@ -424,9 +426,12 @@ def set_default_node(kind: str, name: str) -> None:
           "Spa:String:JSON"])
 
 
-def set_params(node: int, params: dict[str, float]) -> None:
+def set_params(node: int | str, params: dict[str, float]) -> bool:
+    """Set a filter's params on the node with this id or node.name. False if pw-cli didn't: it reports
+    an unknown node (or a name it can't look up) on stderr, with exit status 0."""
     flat = " ".join(f"{json.dumps(k)} {v:.3f}" for k, v in params.items())
-    _run(["pw-cli", "set-param", str(node), "Props", f"{{ params = [ {flat} ] }}"])
+    r = _run(["pw-cli", "set-param", str(node), "Props", f"{{ params = [ {flat} ] }}"])
+    return r is not None and r.returncode == 0 and "Error" not in r.stderr
 
 
 # ---------------------------------------------------------------- processes
@@ -439,6 +444,7 @@ class Engine:
         self.conf = os.path.join(runtime_dir, f"{name}.conf")
         self.pidfile = os.path.join(runtime_dir, f"{name}.pid")
         self.log = os.path.join(runtime_dir, f"{name}.log")
+        self._proc: subprocess.Popen | None = None  # the shell that became PipeWire, see check()
 
     def pid(self) -> int | None:
         try:
@@ -468,11 +474,13 @@ class Engine:
             f.write(config)
         script = 'echo $$ > "$1" && exec pipewire -c "$2"'
         with open(self.log, "w") as log:
-            proc = subprocess.Popen(host(["sh", "-c", script, "sh", self.pidfile, self.conf]),
-                                    stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
-                                    start_new_session=True)
-        time.sleep(0.3)
-        if proc.poll() is not None:
+            self._proc = subprocess.Popen(host(["sh", "-c", script, "sh", self.pidfile, self.conf]),
+                                          stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                                          start_new_session=True)
+
+    def check(self) -> None:
+        """After start(): raise ValueError if PipeWire has already ended, which is how it refuses a graph."""
+        if self._proc is not None and self._proc.poll() is not None:
             raise ValueError(f"PipeWire refused the {self.name} graph: {self.last_error()}")
 
     def stop(self) -> None:
@@ -489,6 +497,7 @@ class Engine:
                 if self.pid() is None:
                     break
                 time.sleep(0.05)
+        self._proc = None  # if it hasn't ended, subprocess collects it once it does
         try:
             os.remove(self.pidfile)
         except OSError:
@@ -583,11 +592,9 @@ class AudioEngine:
         if control_id == "software_eq":
             o.eq = tuple(float(g) for g in value)
             self._set_value(control_id, list(o.eq))
-            node = node_id(self.output_name, pw_objects()) if self.output.running else None
-            if node is not None and o.needed:
-                set_params(node, eq_params(o.eq))  # no restart, no gap in the sound
-            else:
-                self._update_output()
+            if o.needed and self.output.running and self._set_eq(eq_params(o.eq)):
+                return  # no restart, no gap in the sound
+            self._update_output()
             return
         if live:
             return
@@ -622,7 +629,16 @@ class AudioEngine:
                 engine.stop()
 
     # -------------------------------------------------------------- graphs
-    def _headset(self, kind: str, wait: bool) -> tuple[str, dict]:
+    def _set_eq(self, params: dict[str, float]) -> bool:
+        """Change the running graph's equalizer: one pw-cli call per tick of a slider drag, by node
+        name. A pw-cli that can't look names up gets the node's id, from a dump of that node only."""
+        if set_params(self.output_name, params):
+            return True
+        node = node_id(self.output_name, pw_objects(self.output_name))
+        return node is not None and set_params(node, params)
+
+    def _headset(self, kind: str, wait: bool) -> tuple[str, dict, list[dict]]:
+        """The headset's node of this kind, all its nodes, and the dump they come from."""
         deadline = time.monotonic() + (NODE_WAIT if wait else 0)
         while True:
             objects = pw_objects()
@@ -633,11 +649,12 @@ class AudioEngine:
         if kind not in nodes:
             what = "output" if kind == "sink" else "microphone"
             raise ValueError(f"PipeWire doesn't show this headset's {what}; is it plugged in and turned on?")
-        return nodes[kind], nodes
+        return nodes[kind], nodes, objects
 
-    def _switch(self, kind: str, headset: str, ours: str, engine: Engine, config: str | None) -> None:
-        """Start (config) or stop (None) a graph, moving the default device along when it was the headset."""
-        objects = pw_objects()
+    def _switch(self, kind: str, headset: str, ours: str, engine: Engine, config: str | None,
+                objects: list[dict]) -> None:
+        """Start (config) or stop (None) a graph, moving the default device along when it was the headset.
+        `objects`: the dump _headset() just read, for the current default."""
         current = default_node(kind, objects)
         if config is None:
             if engine.running:
@@ -647,32 +664,35 @@ class AudioEngine:
             return
         engine.start(config)
         deadline = time.monotonic() + NODE_WAIT
-        while node_id(ours, pw_objects()) is None:
+        while node_id(ours, pw_objects(ours)) is None:  # until our node shows, or PipeWire gives up
+            engine.check()
             if time.monotonic() >= deadline:
+                if node_id(ours, pw_objects()) is not None:  # a pw-dump that finds nothing by name
+                    break
                 raise ValueError(f"PipeWire didn't create the {engine.name} node: {engine.last_error()}")
-            time.sleep(0.1)
+            time.sleep(0.05)
         if current in (None, headset, ours):
             set_default_node(kind, ours)
 
     def _update_output(self, wait: bool = False) -> None:
         if not self.out_settings.needed and not self.output.running:
             return
-        sink, _nodes = self._headset("sink", wait)
+        sink, _nodes, objects = self._headset("sink", wait)
         if self.out_settings.spatial:
             _hrirs_ready()
         config = output_config(self.out_settings, sink, self.output_name, self.label) \
             if self.out_settings.needed else None
-        self._switch("sink", sink, self.output_name, self.output, config)
+        self._switch("sink", sink, self.output_name, self.output, config, objects)
 
     def _update_mic(self, wait: bool = False) -> None:
         m = self.mic_settings
         if not m.needed and not self.mic.running:
             self._set_value("voice_device", _("Off"))
             return
-        source, nodes = self._headset("source", wait)
+        source, nodes, objects = self._headset("source", wait)
         rnnoise = find_rnnoise()
         if m.noise == "rnnoise" and rnnoise is None:
             raise ValueError("the RNNoise plugin isn't installed (noise-suppression-for-voice)")
         config = mic_config(m, source, nodes.get("sink"), self.mic_name, self.label, rnnoise) if m.needed else None
-        self._switch("source", source, self.mic_name, self.mic, config)
+        self._switch("source", source, self.mic_name, self.mic, config, objects)
         self._set_value("voice_device", voice_name(self.label) if m.needed else _("Off"))

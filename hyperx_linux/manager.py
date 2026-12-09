@@ -153,6 +153,10 @@ class Session(Device):
         self._jobs: queue.Queue = queue.Queue()
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, name=f"session-{info.path}", daemon=True)
+        # the engines' work (audio graphs, button remaps) has its own worker: a PipeWire change can take
+        # seconds, and the device's polls, keep-alives and writes don't wait for it (see _run_engines)
+        self._engine_jobs: queue.Queue = queue.Queue()
+        self._engine_thread = threading.Thread(target=self._run_engines, name=f"engines-{info.path}", daemon=True)
         self._audio_restored = False
         # engine work that may start processes (PipeWire graphs) and _stop_audio(): one at a time, so a
         # graph started while the session stops is stopped too, and none starts after
@@ -193,10 +197,13 @@ class Session(Device):
 
     def start(self) -> None:
         self._thread.start()
+        if self._engines:
+            self._engine_thread.start()
 
     def stop(self) -> None:
         self._stop.set()
         self._jobs.put(None)
+        self._engine_jobs.put(None)
         self.close()
         self._stop_audio()
 
@@ -274,7 +281,7 @@ class Session(Device):
             self._audio_restored = True
             saved = self.manager.config.device(self.driver_id)
             for engine in self._engines:
-                self._safe(lambda e=engine: self._engine_job(lambda: e.restore(saved)))
+                self._submit_engine(lambda e=engine: e.restore(saved))
 
     def _reapply(self) -> None:
         """Controls the device can't report (e.g. EQ) are restored from the config."""
@@ -292,9 +299,21 @@ class Session(Device):
 
     def _on_close(self) -> None:
         self._jobs.put(None)  # wake the worker so it exits now, not at its next poll
+        self._engine_jobs.put(None)
         self.driver.close()
         self._stop_audio()
         self.manager._remove(self)
+
+    def _submit_engine(self, fn: Callable[[], None]) -> None:
+        self._engine_jobs.put(lambda: self._engine_job(fn))
+
+    def _run_engines(self) -> None:
+        """The engines' worker, in the order submitted: a restore when the device connects, then changes."""
+        while True:
+            job = self._engine_jobs.get()
+            if job is None:
+                return
+            self._safe(job)
 
     def _engine_job(self, fn: Callable[[], None]) -> None:
         """Run engine work, unless the engines are stopped: what it would start would outlive the session."""
@@ -333,7 +352,7 @@ class Session(Device):
         if engine:
             if self.control(control_id).persist:
                 self.manager.config.set_device_value(self.driver_id, control_id, value)
-            self.submit(lambda: self._engine_job(lambda: engine.apply(control_id, value, live)))
+            self._submit_engine(lambda: engine.apply(control_id, value, live))
             return
         if not self.writable:
             self.manager._emit(self, "error", "experimental driver: enable experimental drivers to change settings")

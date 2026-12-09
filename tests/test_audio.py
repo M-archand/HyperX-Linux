@@ -1,5 +1,7 @@
 """The audio engine's PipeWire graphs, built without running PipeWire."""
+import json
 import os
+import subprocess
 import tempfile
 import unittest
 import wave
@@ -144,6 +146,130 @@ class PipeWireState(unittest.TestCase):
         self.assertTrue(plain.handles("software_eq"))
         self.assertFalse(with_hw_eq.handles("software_eq"))  # the headset's own EQ is used instead
         self.assertEqual(plain.output_name, "hyperx_linux_output.0001_0002")
+
+
+class FakePipeWire:
+    """Stands in for pw-dump, pw-cli and pw-metadata (audio._run), recording every call."""
+
+    def __init__(self, objects, names=True):
+        self.objects, self.names, self.calls = list(objects), names, []
+
+    def __call__(self, argv, timeout=10):
+        self.calls.append(argv)
+        out, err = "", ""
+        if argv[0] == "pw-dump":
+            pattern = argv[1] if len(argv) > 1 else None
+            found = [o for o in self.objects if pattern is None
+                     or (o.get("info") or {}).get("props", {}).get("node.name") == pattern]
+            out = json.dumps(found)
+        elif argv[:2] == ["pw-cli", "set-param"]:
+            target = argv[2]
+            known = {str(o["id"]) for o in self.objects}
+            if self.names:
+                known |= {(o.get("info") or {}).get("props", {}).get("node.name") for o in self.objects}
+            if target not in known:
+                err = f"Error: \"set-param: unknown global '{target}'\"\n"
+        return subprocess.CompletedProcess(argv, 0, out, err)
+
+    def full_dumps(self):
+        return sum(1 for a in self.calls if a == ["pw-dump"])
+
+
+class EngineCalls(unittest.TestCase):
+    """How many PipeWire commands each change costs: an EQ drag runs one per tick."""
+
+    def engine(self, pw):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        e = A.AudioEngine(0x03F0, 0x02CC, "H", lambda k, v: None, runtime_dir=tmp.name)
+        patcher = mock.patch.object(A, "_run", pw)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return e
+
+    def test_an_eq_tick_is_one_pw_cli_call_by_name(self):
+        pw = FakePipeWire(PipeWireState.DUMP)
+        e = self.engine(pw)
+        with mock.patch.object(A.Engine, "running", True), mock.patch.object(e, "_update_output") as update:
+            e.apply("software_eq", [3.0] * len(A.EQ_BANDS), live=True)
+        update.assert_not_called()  # no restart, no gap in the sound
+        self.assertEqual(len(pw.calls), 1)
+        self.assertEqual(pw.calls[0][:3], ["pw-cli", "set-param", "hyperx_linux_output.03f0_02cc"])
+
+    def test_a_pw_cli_without_names_gets_the_id_from_a_one_node_dump(self):
+        pw = FakePipeWire(PipeWireState.DUMP, names=False)
+        e = self.engine(pw)
+        with mock.patch.object(A.Engine, "running", True), mock.patch.object(e, "_update_output") as update:
+            e.apply("software_eq", [3.0] * len(A.EQ_BANDS), live=True)
+        update.assert_not_called()
+        self.assertEqual([a[:3] for a in pw.calls], [["pw-cli", "set-param", "hyperx_linux_output.03f0_02cc"],
+                                                     ["pw-dump", "hyperx_linux_output.03f0_02cc"],
+                                                     ["pw-cli", "set-param", "53"]])
+        self.assertEqual(pw.full_dumps(), 0)
+
+    def test_a_graph_that_is_gone_is_started_again(self):
+        pw = FakePipeWire([o for o in PipeWireState.DUMP if o["id"] != 53])  # e.g. PipeWire restarted
+        e = self.engine(pw)
+        with mock.patch.object(A.Engine, "running", True), mock.patch.object(e, "_update_output") as update:
+            e.apply("software_eq", [3.0] * len(A.EQ_BANDS), live=True)
+        update.assert_called_once()
+
+    def test_starting_a_graph_reads_the_whole_graph_once(self):
+        pw = FakePipeWire([o for o in PipeWireState.DUMP if o["id"] not in (53, 60)])
+        e = self.engine(pw)
+        ours = {"id": 53, "type": "PipeWire:Interface:Node",
+                "info": {"props": {"media.class": "Audio/Sink", "node.name": e.output_name}}}
+        with mock.patch.object(A.Engine, "start", lambda engine, config: pw.objects.append(ours)), \
+                mock.patch.object(A.Engine, "check"), mock.patch.object(A.Engine, "running", False), \
+                mock.patch.object(A, "_hrirs_ready"):
+            e.apply("spatial", True)
+        self.assertEqual(pw.full_dumps(), 1)  # the headset and the default device, from the same dump
+        self.assertIn(["pw-dump", e.output_name], pw.calls)  # waiting for our node: that node only
+        self.assertEqual(pw.calls[-1][:5], ["pw-metadata", "-n", "default", "0", "default.configured.audio.sink"])
+
+    def test_a_pw_dump_that_finds_nothing_by_name_is_slow_but_works(self):
+        pw = FakePipeWire([o for o in PipeWireState.DUMP if o["id"] not in (53, 60)])
+        e = self.engine(pw)
+        ours = {"id": 53, "type": "PipeWire:Interface:Node",
+                "info": {"props": {"media.class": "Audio/Sink", "node.name": e.output_name}}}
+
+        def no_names(argv, timeout=10):  # a pw-dump where a name matches nothing
+            if argv[0] == "pw-dump" and len(argv) > 1:
+                return subprocess.CompletedProcess(argv, 0, "[]", "")
+            return pw(argv, timeout)
+        clock = iter(range(0, 100, 3))
+        with mock.patch.object(A, "_run", no_names), \
+                mock.patch.object(A.Engine, "start", lambda engine, config: pw.objects.append(ours)), \
+                mock.patch.object(A.Engine, "check"), mock.patch.object(A.Engine, "running", False), \
+                mock.patch.object(A, "_hrirs_ready"), mock.patch.object(A.time, "sleep"), \
+                mock.patch.object(A.time, "monotonic", lambda: next(clock)):
+            e.apply("spatial", True)  # no "didn't create the node" error
+
+    def test_a_refused_graph_fails_at_once(self):
+        pw = FakePipeWire([o for o in PipeWireState.DUMP if o["id"] != 53])
+        e = self.engine(pw)
+        refused = ValueError("PipeWire refused the output graph: bad config")
+        with mock.patch.object(A.Engine, "start"), mock.patch.object(A.Engine, "check", side_effect=refused), \
+                mock.patch.object(A.Engine, "running", False), mock.patch.object(A, "_hrirs_ready"), \
+                mock.patch.object(A.time, "sleep") as sleep:
+            with self.assertRaises(ValueError) as caught:
+                e.apply("spatial", True)
+        self.assertIs(caught.exception, refused)
+        sleep.assert_not_called()  # not NODE_WAIT for a node that won't come
+
+
+class EngineProcess(unittest.TestCase):
+    def test_check_reports_a_pipewire_that_ended(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            e = A.Engine("output-test", tmp)
+            e.check()  # never started: nothing to report
+            with open(e.log, "w") as f:
+                f.write("failed to create context\n")
+            e._proc = mock.Mock(poll=lambda: None)
+            e.check()  # still running
+            e._proc = mock.Mock(poll=lambda: 1)
+            with self.assertRaisesRegex(ValueError, "refused the output-test graph: failed to create context"):
+                e.check()
 
 
 if __name__ == "__main__":

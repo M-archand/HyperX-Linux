@@ -81,6 +81,15 @@ class CountingQueue(queue.Queue):
         return super().get(block, timeout)
 
 
+def wait_until(condition, timeout=2.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while not condition():
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.01)
+    return True
+
+
 class SessionTestCase(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -201,14 +210,16 @@ class EngineStopTests(SessionTestCase):
             release.wait(2)
             calls.append("restore")
         session.audio.restore = slow_restore
-        worker = threading.Thread(target=session._connect, daemon=True)
+        worker = session._engine_thread
         worker.start()
+        session._connect()  # queues the restore for the engines' worker
         self.assertTrue(restoring.wait(2))
         stopping = threading.Thread(target=session._stop_audio, daemon=True)
         stopping.start()
         time.sleep(0.1)
         self.assertTrue(stopping.is_alive(), "waits for the restore")
         release.set()
+        session._engine_jobs.put(None)
         worker.join(2)
         stopping.join(2)
         self.assertEqual(calls, ["restore", "stop"])
@@ -218,9 +229,26 @@ class EngineStopTests(SessionTestCase):
         session._stop_audio()
         session._connect()  # a worker that only now gets to connect
         session.set("spatial", True)
-        session._jobs.get_nowait()()  # the queued apply job, as the worker would run it
+        while not session._engine_jobs.empty():  # the restore and the apply, as the engines' worker runs them
+            session._engine_jobs.get_nowait()()
         session._stop_audio()  # again (unplug after quit): once is enough
         self.assertEqual(calls, ["stop"])
+
+    def test_slow_engine_work_does_not_hold_up_the_device(self):
+        session, calls = self.session_with_engine()
+        release = threading.Event()
+        session.audio.apply = lambda cid, value, live: (release.wait(2), calls.append("apply"))
+        session._engine_thread.start()
+        self.addCleanup(session._engine_jobs.put, None)
+        self.addCleanup(release.set)
+        session.set("spatial", True)  # e.g. PipeWire taking seconds to start a graph
+        device_job = threading.Event()
+        session.submit(device_job.set)
+        self.start(session)
+        self.assertTrue(device_job.wait(1), "the device's worker waited for the engine")
+        self.assertEqual(calls, [])
+        release.set()
+        self.assertTrue(wait_until(lambda: calls == ["apply", "restore"]))  # the connect queued a restore after it
 
 
 class SessionStartFailureTests(SessionTestCase):
