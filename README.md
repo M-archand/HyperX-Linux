@@ -175,9 +175,12 @@ hyperx-linux listen                   # events as they happen
 hyperx-linux diag                     # report for an issue
 ```
 
-One program uses the devices at a time: `status`, `get`, `set` and `listen` don't run while the app
-is open (quit it from the tray menu first), and the app waits while one of them runs. `list` and
-`diag` always work; while the app runs, `diag` reports the values the app read.
+One program opens the devices at a time. While the app runs, `status`, `get`, `set` and `listen` go
+through it: they show what the app read last and change settings as its window does, so a status
+bar can call `hyperx-linux get battery` next to the tray icon. Without the app they open the device
+themselves, and an app started meanwhile waits for them to end; a `listen` gives the device to that
+app and goes on through it. `list` and `diag` always work; while the app runs, `diag` reports the
+values the app read.
 
 Settings are stored in `~/.config/hyperx-linux/config.json`.
 

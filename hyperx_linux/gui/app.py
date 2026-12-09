@@ -13,7 +13,7 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from .. import APP_ID, REPO_URL, __version__  # noqa: E402
-from .. import autostart  # noqa: E402
+from .. import autostart, cli  # noqa: E402
 from .. import controls as C  # noqa: E402
 from .. import log as applog  # noqa: E402
 from ..i18n import _  # noqa: E402
@@ -33,7 +33,7 @@ QUIT_LIMIT_SECONDS = 20
 class App(Adw.Application):
     def __init__(self):
         super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
-        self.manager = Manager()
+        self.manager = Manager(commands=cli.remote)  # hyperx-linux commands work while the app runs
         self.manager.on_change = lambda s, k, v: GLib.idle_add(self._on_change, s, k, v)
         self.window: Window | None = None
         self.tray: Tray | None = None

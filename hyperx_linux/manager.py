@@ -14,7 +14,7 @@ import threading
 import time
 from typing import Callable
 
-from . import audio, buttons, hotplug
+from . import audio, buttons, hotplug, ipc
 from .config import Config
 from .controls import ButtonMap, Control, DeviceArt, Equalizer, KeyColors, KeyRemap, MacroList, Recorder
 from .drivers import Driver, Kind, Support, find_driver, is_hyperx
@@ -171,6 +171,7 @@ class Session(Device):
         # graph started while the session stops is stopped too, and none starts after
         self._engine_lock = threading.RLock()
         self._engines_stopped = False
+        self.ready = threading.Event()  # the worker read the device for the first time, or failed to
         self._online_seen: bool | None = None
         super().__init__(info, driver_cls, self._on_driver_change, self._device_action)
         self.node.on_close = self._on_close
@@ -222,6 +223,7 @@ class Session(Device):
     # ----------------------------------------------------------------- worker
     def _run(self) -> None:
         self._safe(self._connect)
+        self.ready.set()
         last_ka = time.monotonic()
         next_poll = last_ka + self.driver.poll_seconds
         retry = None  # after a failed keep-alive (device busy, another tool on it): doubles each time, up to the max
@@ -410,17 +412,49 @@ class Session(Device):
         if c.persist:
             self.manager.config.set_device_value(self.driver_id, c.id, value)
 
+    def set_and_wait(self, control_id: str, value: object) -> None:
+        """set() for a hyperx-linux command the app does (cli.remote): returns once the worker wrote
+        the value, and raises what the device or engine refused it with, which the window shows too.
+        The caller checks that the control may be written (can_write)."""
+        c = self.control(control_id)
+        engine = self.engine_for(control_id)
+        result: queue.Queue = queue.Queue()
+
+        def job() -> None:
+            try:
+                self._write(c, value, lambda: (engine or self.driver).apply(control_id, value), device=not engine)
+            except Exception as e:
+                result.put(e)
+                raise
+            result.put(None)
+        (self._submit_engine if engine else self.submit)(job)
+        while True:
+            try:
+                error = result.get(timeout=0.2)
+                break
+            except queue.Empty:
+                if self.closed or self._stop.is_set():  # unplugged, or the app quits: the job may never run
+                    raise HidError(f"{self.name} was disconnected") from None
+        if error:
+            raise error
+
     def refresh(self) -> None:
         self.submit(self.driver.refresh)
 
 
 class Manager:
-    def __init__(self, config: Config | None = None, device_lock: DeviceLock | None = None):
+    def __init__(self, config: Config | None = None, device_lock: DeviceLock | None = None,
+                 commands: Callable[["Manager", dict, ipc.Connection], int] | None = None):
         self.config = config or Config()
-        # held while the app runs: a hyperx-linux command started meanwhile stops, and one already
-        # running makes the scan wait (busy says which) instead of sharing the devices with it
+        # held while the app runs: a hyperx-linux command started meanwhile opens nothing, and one
+        # already running makes the scan wait (busy says which) instead of sharing the devices with it
         self.device_lock = device_lock or DeviceLock(APP)
         self.busy: Busy | None = None
+        # what does a hyperx-linux status, get, set or listen started meanwhile (cli.remote, which the
+        # app passes: cli imports this module); without it such a command says to quit the app
+        self.commands = commands
+        self._server: ipc.Server | None = None  # takes those commands while the devices are held
+        self._watchers: tuple[Callable[[Session, str, object], None], ...] = ()  # see watch()
         self._published: dict | None = None  # the last snapshot written for diag
         self.sessions: dict[str, Session] = {}
         # changed by the scan thread under _lock; others read copies through the properties below
@@ -496,6 +530,8 @@ class Manager:
         self._wake()
         if self._thread.is_alive() and self._thread is not threading.current_thread():
             self._thread.join(STOP_SCAN_SECONDS)  # a scan in progress adds no session now (scan_once)
+        if self._server:
+            self._server.close()  # commands in progress end there; one waiting for a write, as its session stops
         with self._lock:
             sessions = list(self.sessions.values())
         for s in sessions:
@@ -554,12 +590,17 @@ class Manager:
             self.on_change(None, "devices", None)
 
     def _claim(self) -> bool:
-        """Hold the devices; while a hyperx-linux command has them, say so once and wait."""
+        """Hold the devices, and from then on do the hyperx-linux commands that find them held. While
+        a command has them, say so once and wait; a listen gives them up when it sees that (want())."""
         try:
             self.device_lock.acquire()
             busy = None
         except Busy as e:
             busy = e
+            self.device_lock.want(e)
+        if busy is None and self.commands and self._server is None and not self._stop.is_set():
+            self._server = ipc.Server(self.device_lock.folders,
+                                      lambda request, connection: self.commands(self, request, connection))
         if str(busy or "") != str(self.busy or ""):  # once when it starts, once when it's over
             self.busy = busy
             if busy:
@@ -666,6 +707,18 @@ class Manager:
     def _emit(self, session: Session, key: str, value: object) -> None:
         self._changed()
         self.on_change(session, key, value)
+        for fn in self._watchers:
+            fn(session, key, value)
+
+    def watch(self, fn: Callable[[Session, str, object], None]) -> Callable[[], None]:
+        """Also tell fn what on_change is told about the sessions, on their threads, until the function
+        returned is called: a `hyperx-linux listen` through the app."""
+        def unwatch() -> None:
+            with self._lock:
+                self._watchers = tuple(w for w in self._watchers if w is not fn)
+        with self._lock:
+            self._watchers += (fn,)
+        return unwatch
 
     def list(self) -> list[Session]:
         with self._lock:

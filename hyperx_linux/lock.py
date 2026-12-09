@@ -1,9 +1,10 @@
-"""One program uses the devices at a time: the app or one `hyperx-linux` command, never both.
+"""One program opens the devices at a time: the app or one `hyperx-linux` command, never both.
 
 Two of them on one device undo each other: the app's lighting keep-alives cover a command's colour,
 its next audio graph rebuild drops a command's audio change, and their requests can interleave on the
-same hidraw node. So whoever comes second opens nothing: the app waits for the command to end, a
-command stops with a message.
+same hidraw node. So whoever comes second opens nothing: a command has the app do its work (ipc.py),
+or stops with a message while another command runs; the app waits for the command to end, and says
+that it waits (want()), so a command that runs until stopped (listen) gives the devices up.
 
 The claim is an flock() on a file in the runtime folder, so the kernel lets it go when the process
 ends, even after a crash. The Flatpak app's runtime folder is shared with the host
@@ -27,6 +28,7 @@ log = logging.getLogger(__name__)
 APP = "app"  # the holder name the app writes; a command writes its command line
 LOCK_NAME = "devices.lock"
 SNAPSHOT_NAME = "devices.json"
+WANT_NAME = "devices.want"  # flock()ed by an app that waits for the devices, see DeviceLock.want()
 
 
 class Busy(Exception):
@@ -61,10 +63,16 @@ class DeviceLock:
         self.paths = paths
         self._fds: list[int] = []
         self._held: list[str] = []  # the paths of _fds
+        self._want: tuple[str, int] | None = None  # the mark want() holds: its path and fd
 
     @property
     def held(self) -> bool:
         return bool(self._fds)
+
+    @property
+    def folders(self) -> list[str]:
+        """Where the locks held are: what the holder offers the others goes there (snapshot, ipc.py)."""
+        return [os.path.dirname(path) for path in self._held]
 
     def acquire(self) -> None:
         """Claim the devices, or raise Busy naming who has them. Does nothing if already held."""
@@ -88,8 +96,53 @@ class DeviceLock:
             self._held.append(path)
             os.ftruncate(fd, 0)
             os.pwrite(fd, f"{self.holder}\n{os.getpid()}\n".encode(), 0)
+        self._unwant()
+
+    def want(self, busy: Busy) -> None:
+        """Say that this program waits for the devices `busy` names the holder of, until it has them
+        or release(). The app does: a `hyperx-linux listen` then gives them up (wanted()). The mark is
+        an flock() too, so it goes with a program that ends while it waits."""
+        if not busy.path:
+            return
+        path = os.path.join(os.path.dirname(busy.path), WANT_NAME)
+        if self._want and self._want[0] == path:
+            return
+        self._unwant()
+        try:
+            fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+        except OSError as e:
+            log.warning("can't create %s, a hyperx-linux listen won't give the devices up: %s", path, e)
+            return
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:  # the holder is looking at it right now (wanted()): the next call marks it
+            os.close(fd)
+            return
+        self._want = (path, fd)
+
+    def _unwant(self) -> None:
+        want, self._want = self._want, None
+        if want:
+            os.close(want[1])
+
+    def wanted(self) -> bool:
+        """For a command that has, or just had, the devices: is a program waiting for them (want())?"""
+        for path in self.paths if self.paths is not None else lock_paths():
+            try:
+                fd = os.open(os.path.join(os.path.dirname(path), WANT_NAME),
+                             os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+            except OSError:  # nobody ever waited here
+                continue
+            try:
+                fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return True
+            finally:
+                os.close(fd)
+        return False
 
     def release(self) -> None:
+        self._unwant()
         fds, self._fds = self._fds, []
         held, self._held = self._held, []
         for path in held:  # a copy left by an app that crashed goes too

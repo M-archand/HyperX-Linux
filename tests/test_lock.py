@@ -67,6 +67,30 @@ class LockTests(unittest.TestCase):
         app.release()
         self.assertIsNone(read_snapshot(caught.exception))  # no stale copy after the app quits
 
+    def test_a_waiting_app_is_seen_until_it_has_the_devices(self):
+        command, app = DeviceLock("hyperx-linux listen", [self.path]), DeviceLock(APP, [self.path])
+        command.acquire()
+        self.assertFalse(command.wanted())
+        for _scan in range(2):  # the app says so at every scan while it waits
+            with self.assertRaises(Busy) as caught:
+                app.acquire()
+            app.want(caught.exception)
+            self.assertTrue(command.wanted())
+        command.release()
+        self.assertTrue(command.wanted())  # the command waits for the app to take them before it asks it
+        app.acquire()
+        self.assertFalse(command.wanted())
+        app.release()
+
+    def test_an_app_that_stops_waiting_is_not_waited_for(self):
+        command, app = DeviceLock("hyperx-linux listen", [self.path]), DeviceLock(APP, [self.path])
+        with command:
+            with self.assertRaises(Busy) as caught:
+                app.acquire()
+            app.want(caught.exception)
+            app.release()  # it quit
+            self.assertFalse(command.wanted())
+
     def test_host_also_claims_the_flatpak_runtime_folder(self):
         runtime = os.path.join(self.dir, "run")
         os.makedirs(os.path.join(runtime, "app", lock.APP_ID))
@@ -107,13 +131,13 @@ class CliTests(unittest.TestCase):
             self.addCleanup(patcher.stop)
         return node
 
-    def test_device_commands_refuse_while_the_app_runs(self):
+    def test_device_commands_refuse_while_an_app_that_takes_none_runs(self):
         node = self.keyboard()
-        with DeviceLock(APP, [self.lock_path]):
+        with DeviceLock(APP, [self.lock_path]):  # no socket next to it: an older app (see tests/test_ipc.py)
             for argv in (["status"], ["get", "brightness"], ["set", "game-mode", "on"], ["listen"]):
                 with self.assertRaises(SystemExit) as caught:
                     cli.main(argv)
-                self.assertIn("app is running", str(caught.exception.code))
+                self.assertIn("app is running and doesn't take commands", str(caught.exception.code))
         self.assertEqual(node.features, [])  # nothing sent
 
     def test_another_command_is_named(self):

@@ -3,44 +3,54 @@ from __future__ import annotations
 
 import argparse
 import math
+import os
+import queue
 import sys
 import time
 
 from . import APP_ID, __version__, autostart
 from . import controls as C
-from . import dpi, keymap
+from . import dpi, ipc, keymap
 from .config import Config
 from .drivers import DRIVERS, Support, display_name, passive_note
 from .buttons import ButtonMapper
 from .drivers.ngenuity_kb import parse_hex
 from .hid import HidError
 from .lock import APP, Busy, DeviceLock, read_snapshot
-from .manager import EXPECTED_ERRORS, Device, discover
+from .manager import EXPECTED_ERRORS, Device, Manager, Session, discover
 from .udev import root_script, system_group
 
 COMMANDS = {"list", "status", "get", "set", "listen", "diag", "udev-rules", "devices"}
-DEVICE_COMMANDS = {"status", "get", "set", "listen"}  # open devices: not while the app or another command does
+# open devices, or have the app do it while it has them: not while another command does (device_command)
+DEVICE_COMMANDS = {"status", "get", "set", "listen"}
+OPEN_SECONDS = 5.0  # how long a command waits for an app that just started to open and read the device
+HANDOVER_SECONDS = 10.0  # how long a listen that gave the devices up waits for the app to take them
 # for install.sh, so it makes the same decisions as the app: not in --help
 HIDDEN = {"udev-group": lambda: system_group() or "", "udev-root-script": lambda: root_script(),
           "autostart": lambda mode="": autostart.install(APP_ID, mode, Config())}
 COMMANDS |= set(HIDDEN)
 
 
-def pick(selector: str | None) -> Device:
-    """Open a device like the app does, and read it: a write needs what the device has now (a
-    keyboard's profile, a mouse's lift-off distance, the keyboard layout)."""
+def choose(selector: str | None):
+    """The node and driver of the device -d names: the first one, its number in `hyperx-linux list`,
+    or part of its name."""
     found = list(discover()[0].values())
     if not found:
         raise SystemExit("no supported HyperX device found (try: hyperx-linux list)")
     if selector is None:
-        info, d = found[0]
-    elif selector.isdigit() and 1 <= int(selector) <= len(found):
-        info, d = found[int(selector) - 1]
-    else:
-        matches = [(i, d) for i, d in found if selector.lower() in d.name.lower()]
-        if not matches:
-            raise SystemExit(f"no device matching {selector!r}")
-        info, d = matches[0]
+        return found[0]
+    if selector.isdigit() and 1 <= int(selector) <= len(found):
+        return found[int(selector) - 1]
+    matches = [(i, d) for i, d in found if selector.lower() in d.name.lower()]
+    if not matches:
+        raise SystemExit(f"no device matching {selector!r}")
+    return matches[0]
+
+
+def pick(selector: str | None) -> Device:
+    """Open a device like the app does, and read it: a write needs what the device has now (a
+    keyboard's profile, a mouse's lift-off distance, the keyboard layout)."""
+    info, d = choose(selector)
     try:
         dev = Device(info, d)
     except HidError as e:
@@ -229,22 +239,27 @@ def cmd_list(_a) -> int:
     return 0
 
 
+def show_status(dev: Device, saved: dict, out=print) -> int:
+    """Every setting of a device this command opened, or of one the app has (remote())."""
+    d = dev.driver
+    out(f"{d.name} [{d.support.value}]  {dev.info.usb_id}  {dev.info.path}")
+    if d.online is False:
+        out("device off or out of range")
+        return 1
+    width = max(len(c.cli_name) for c in dev.controls)
+    for c in dev.controls:
+        if isinstance(c, (C.Action, C.Recorder)):
+            continue  # buttons: "hyperx-linux set <name>" runs them; the app may still hold what was typed
+        out(f"  {c.cli_name:{width}} {fmt(c, current(dev, c, saved))}")
+    return 0
+
+
 def cmd_status(a) -> int:
     dev = pick(a.device)
     try:
-        d = dev.driver
-        print(f"{d.name} [{d.support.value}]  {dev.info.usb_id}  {dev.info.path}")
-        if d.online is False:
-            print("device off or out of range")
-            return 1
         saved = Config().device(dev.driver_id)
         dev.load_engines(saved)
-        width = max(len(c.cli_name) for c in dev.controls)
-        for c in dev.controls:
-            if isinstance(c, C.Action):
-                continue  # buttons: "hyperx-linux set <name>" runs them
-            print(f"  {c.cli_name:{width}} {fmt(c, current(dev, c, saved))}")
-        return 0
+        return show_status(dev, saved)
     finally:
         dev.close()
 
@@ -280,8 +295,7 @@ def cmd_set(a) -> int:
             if c.id == "buttons" and dev.buttons:  # e.g. mic-mute is for headsets, not mice
                 dev.buttons.check_actions(value.values())
             if value:
-                value = {k: v for k, v in {**(saved.get(c.id) or {}), **value}.items()
-                         if v is not None and v != "default"}
+                value = merged(c, saved, value)
             cfg.set_device_value(d.driver_id(), c.id, value)
             print(f"{c.cli_name}: {fmt(c, value)}  (the app does this while it runs, from its next start)")
             return 0
@@ -309,9 +323,8 @@ def cmd_set(a) -> int:
             d.apply(c.id, False)
             print(d.values.get(c.id) or "nothing was typed")
             return 0
-        if isinstance(c, (C.KeyRemap, C.MacroList, C.KeyColors)) and value:  # change entries, keep the others
-            value = {k: v for k, v in {**(saved.get(c.id) or {}), **value}.items()
-                     if v is not None and v != "default"}
+        if isinstance(c, (C.KeyRemap, C.MacroList, C.KeyColors)) and value:
+            value = merged(c, saved, value)
         d.apply(c.id, value)
         if c.persist:
             cfg.set_device_value(d.driver_id(), c.id, value)
@@ -326,6 +339,11 @@ def cmd_set(a) -> int:
         dev.close()
 
 
+def merged(c: C.Control, saved: dict, change: dict) -> dict:
+    """A control that maps keys, buttons or macro names: its saved entries with these changed or removed."""
+    return {k: v for k, v in {**(saved.get(c.id) or {}), **change}.items() if v is not None and v != "default"}
+
+
 def held_note(d) -> str:
     """For a setting the device keeps only while it is re-sent: this command sends it once and exits."""
     note = (f"note: the {d.name} shows this only while it is re-sent and goes back to its own setting in a "
@@ -335,24 +353,160 @@ def held_note(d) -> str:
     return note + "."
 
 
+class GaveWay(Exception):
+    """A listen let the devices go, as the app waits for them: it goes on through the app."""
+
+
+def event_line(controls: dict[str, C.Control], key: str, value) -> str:
+    text = fmt(controls[key], value) if key in controls else str(value)
+    return f"{time.strftime('%H:%M:%S')} {key}: {text}"
+
+
 def cmd_listen(a) -> int:
     dev = pick(a.device)
     d = dev.driver
     controls = {c.id: c for c in d.controls}
-
-    def show(key, value):
-        text = fmt(controls[key], value) if key in controls else str(value)
-        print(f"{time.strftime('%H:%M:%S')} {key}: {text}", flush=True)
-    d.set_notifier(show)
-    print(f"listening to {d.name} (Ctrl+C to stop)…")
+    d.set_notifier(lambda key, value: print(event_line(controls, key, value), flush=True))
+    if not a.resumed:
+        print(f"listening to {d.name} (Ctrl+C to stop)…", flush=True)
     try:
         while not dev.node.closed:
             time.sleep(0.5)
+            if a.lock.wanted():  # the app started: it would wait for as long as this runs
+                raise GaveWay
     except KeyboardInterrupt:
         pass
     finally:
         dev.close()
     return 0
+
+
+# ------------------------------------------------- the same, in the running app
+def app_session(manager: Manager, selector: str | None) -> Session:
+    """pick() in the app: its session for that device, read at least once."""
+    info, d = choose(selector)
+    key = info.usb_path or info.path
+    deadline = time.monotonic() + OPEN_SECONDS
+    while True:
+        session = next((s for s in manager.list() if s.key == key), None)
+        if session:
+            session.ready.wait(max(0.0, deadline - time.monotonic()))
+            return session
+        if key in manager.errors:
+            raise SystemExit(f"{d.name}: the app can't open it: {manager.errors[key]}")
+        if time.monotonic() >= deadline:
+            raise SystemExit(f"{d.name}: the app hasn't opened it yet: run this again in a moment")
+        time.sleep(0.1)
+
+
+def app_set(s: Session, c: C.Control, words: list[str], out) -> int:
+    """cmd_set in the app: its session writes the value, saves it and keeps it (no note for a held one)."""
+    if not c.writable:
+        raise SystemExit(f"{c.cli_name} is read-only on this device")
+    if not s.can_write(c):
+        raise SystemExit(f"{c.cli_name}: nobody has confirmed this on real hardware yet. While the app runs "
+                         "its preferences decide: turn on “Allow experimental drivers” there")
+    value = parse(c, words)
+    if isinstance(c, C.Recorder):
+        out(f"recording for {value:g} s: type on the keyboard…")
+        s.set_and_wait(c.id, True)
+        time.sleep(value)
+        s.set_and_wait(c.id, False)
+        out(s.values.get(c.id) or "nothing was typed")
+        return 0
+    if isinstance(c, (C.KeyRemap, C.ButtonMap, C.MacroList, C.KeyColors)) and value:
+        value = merged(c, s.manager.config.device(s.driver_id), value)
+    s.set_and_wait(c.id, value)
+    if isinstance(c, C.KeyColors) and value and s.driver.has("effect"):  # painted keys show in the custom effect
+        s.set_and_wait("effect", "custom")
+    out(f"{c.cli_name}: {fmt(c, s.values.get(c.id, value))}")
+    return 0
+
+
+def app_listen(s: Session, connection: ipc.Connection, resumed: bool) -> int:
+    controls = {c.id: c for c in s.controls}
+    events: queue.SimpleQueue = queue.SimpleQueue()
+    unwatch = s.manager.watch(lambda session, key, value:
+                              events.put((key, value)) if session is s and key != "error" else None)
+    try:
+        if not resumed:
+            connection.out(f"listening to {s.name} (Ctrl+C to stop)…")
+        while not s.closed and not connection.gone:
+            try:
+                connection.out(event_line(controls, *events.get(timeout=0.5)))
+            except queue.Empty:
+                pass
+    finally:
+        unwatch()
+    return 0
+
+
+def remote(manager: Manager, request: dict, connection: ipc.Connection) -> int:
+    """A status, get, set or listen that found the app holding the devices (device_command): the app
+    does it here, on a thread of its own, with the device as its session has it. Reads show what the
+    session read last, writes go through its worker like the window's, and are saved."""
+    cmd, selector, name = request.get("cmd"), request.get("device"), request.get("control")
+    words = request.get("value") or []
+    try:
+        if (cmd not in DEVICE_COMMANDS or not isinstance(selector, (str, type(None)))
+                or (cmd in ("get", "set") and not isinstance(name, str))
+                or not isinstance(words, list) or not all(isinstance(w, str) for w in words)):
+            raise SystemExit("this hyperx-linux and the running HyperX Linux app are different versions: "
+                             "quit the app and start it again")
+        s = app_session(manager, selector)
+        if cmd == "status":
+            return show_status(s, manager.config.device(s.driver_id), connection.out)
+        if cmd == "listen":
+            return app_listen(s, connection, bool(request.get("resumed")))
+        c = find_control(s, name)
+        if cmd == "set":
+            return app_set(s, c, words, connection.out)
+        connection.out(fmt(c, current(s, c, manager.config.device(s.driver_id))))
+        return 0
+    except SystemExit as e:  # how choose(), find_control() and parse() say no
+        connection.err(str(e.code))
+        return 1
+    except EXPECTED_ERRORS as e:
+        connection.err(error_text(e))
+        return 1
+
+
+def device_command(a) -> int:
+    """status, get, set, listen: with the devices while nobody has them, through the app while it has
+    them (ipc.py). A listen that has them gives them to an app that starts, and goes on through it."""
+    request = {k: v for k, v in vars(a).items() if k != "fn"}
+    a.lock, a.resumed = DeviceLock(f"hyperx-linux {a.cmd}"), False
+    handover = 0.0  # until when the app a listen gave way to may still be taking the devices
+    while True:
+        try:
+            with a.lock:
+                return a.fn(a)
+        except GaveWay:
+            a.resumed = request["resumed"] = True  # no second "listening to …" line
+            handover = time.monotonic() + HANDOVER_SECONDS
+            while a.lock.wanted() and time.monotonic() < handover:
+                time.sleep(0.1)
+            continue
+        except Busy as e:
+            if e.holder == APP:
+                try:
+                    code = ipc.ask(os.path.dirname(e.path), request, lambda text: print(text, flush=True),
+                                   lambda text: print(text, file=sys.stderr))
+                except ipc.Gone:
+                    raise SystemExit("the HyperX Linux app quit before this was done") from None
+                except KeyboardInterrupt:
+                    if a.cmd != "listen":
+                        raise
+                    return 0  # as cmd_listen ends
+                if code is not None:
+                    return code
+            if time.monotonic() >= handover:
+                raise
+        time.sleep(0.1)  # the app has the devices and is about to answer
+
+
+def error_text(e: Exception) -> str:
+    return f"error: {e.args[0] if isinstance(e, KeyError) and e.args else e}"
 
 
 def cmd_diag(a) -> int:
@@ -428,17 +582,14 @@ def main(argv: list[str]) -> int:
         return 0
     a = ap.parse_args(argv)
     try:
-        if a.cmd not in DEVICE_COMMANDS:
-            return a.fn(a)
-        with DeviceLock(f"hyperx-linux {a.cmd}"):
-            return a.fn(a)
+        return device_command(a) if a.cmd in DEVICE_COMMANDS else a.fn(a)
     except Busy as e:
-        if e.holder == APP:
-            raise SystemExit("the HyperX Linux app is running and uses the devices: change settings there, "
-                             "or quit it (tray menu → Quit) and run this again") from None
+        if e.holder == APP:  # one from before commands went through it, or one that is starting or quitting
+            raise SystemExit("the HyperX Linux app is running and doesn't take commands: change settings "
+                             "there, or quit it (tray menu → Quit) and run this again") from None
         raise SystemExit(f"{e} is using the devices: run this again when it ends") from None
     except EXPECTED_ERRORS as e:  # the device or a value said no: a message, not a traceback (a bug keeps one)
-        print(f"error: {e.args[0] if isinstance(e, KeyError) and e.args else e}", file=sys.stderr)
+        print(error_text(e), file=sys.stderr)
         return 1
     except KeyboardInterrupt:
         return 130
