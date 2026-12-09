@@ -5,13 +5,16 @@ Callbacks fire from worker threads; GUI code must hop to its main loop.
 """
 from __future__ import annotations
 
+import errno
 import logging
+import os
 import queue
+import select
 import threading
 import time
 from typing import Callable
 
-from . import audio, buttons
+from . import audio, buttons, hotplug
 from .config import Config
 from .controls import ButtonMap, Control, DeviceArt, Equalizer, KeyColors, KeyRemap, MacroList, Recorder
 from .drivers import Driver, Kind, Support, find_driver, is_hyperx
@@ -20,11 +23,17 @@ from .lock import APP, Busy, DeviceLock
 
 log = logging.getLogger(__name__)
 
-SCAN_SECONDS = 2.0
+SCAN_SECONDS = 2.0  # between scans without hotplug events, while an open fails, or a command has the devices
+FALLBACK_SCAN_SECONDS = 60.0  # between scans with hotplug events: in case one was missed
+SETTLE_SECONDS = 0.2  # after a hotplug event, for the others of the same plug (several nodes, kernel and udev)
 STOP_SCAN_SECONDS = 5.0  # quitting waits this long for a scan in progress (a device being opened)
 KEEPALIVE_RETRY_MAX = 2.0  # seconds between keep-alives while the device keeps refusing them
 PAUSE_WAIT_SECONDS = 3.0  # how long pause() waits for the workers; logind's delay inhibitors get 5 s
 EXPECTED_ERRORS = (HidError, OSError, ValueError, KeyError, IndexError)  # the device or a value said no; else a bug
+# how I/O fails while a device is being unplugged (EPROTO: a USB transfer cut off half-way), before its
+# reader notices and closes the node; a refusal is EPIPE (stall) or ETIMEDOUT, and is shown
+UNPLUG_ERRNOS = (errno.EPROTO, errno.ENODEV, errno.EIO, errno.ESHUTDOWN)
+UNPLUG_WAIT_SECONDS = 0.5  # how long a job that failed that way waits to see the node close
 # what the user typed or set up (recorded keystrokes, macro text, remaps): kept out of the diag snapshot
 PRIVATE_CONTROLS = (Recorder, MacroList, KeyRemap, KeyColors, ButtonMap)
 
@@ -255,6 +264,9 @@ class Session(Device):
         try:
             fn()
         except Exception as e:
+            if self._unplugged(e):
+                log.info("%s: %s (unplugged)", self.name, e)
+                return False
             expected = isinstance(e, EXPECTED_ERRORS)
             self.error = str(e) if expected else f"{type(e).__name__}: {e}"
             if task is None or self._failing.get(task) != self.error:
@@ -271,6 +283,22 @@ class Session(Device):
         if self.error:
             self.error = None
             self.manager._emit(self, "error", None)
+        return True
+
+    def _unplugged(self, e: Exception) -> bool:
+        """The device went away under this job: no error to show, it is about to leave the window.
+        Its I/O failed the way unplugging makes it fail, and the node closes (the reader saw the unplug)
+        within UNPLUG_WAIT_SECONDS; a node that stays open was a real error."""
+        cause = e.__cause__
+        if not isinstance(e, HidError):
+            return False
+        if not self.node.closed and not (isinstance(cause, OSError) and cause.errno in UNPLUG_ERRNOS):
+            return False
+        deadline = time.monotonic() + UNPLUG_WAIT_SECONDS
+        while not self.node.closed:
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.02)
         return True
 
     def _connect(self) -> None:
@@ -393,6 +421,11 @@ class Manager:
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._scan_loop, name="hyperx-scan", daemon=True)
+        # wakes the scan thread (see _wake); written and closed under _wake_lock, so a write never goes to
+        # an fd number that was closed and handed to something else
+        self._wake_lock = threading.Lock()
+        self._wake_w: int | None = None
+        self._publish_due = False  # a session's values changed: the scan thread saves them for diag
 
     @property
     def unsupported(self) -> list[NodeInfo]:
@@ -445,6 +478,7 @@ class Manager:
 
     def stop(self) -> None:
         self._stop.set()
+        self._wake()
         if self._thread.is_alive() and self._thread is not threading.current_thread():
             self._thread.join(STOP_SCAN_SECONDS)  # a scan in progress adds no session now (scan_once)
         with self._lock:
@@ -519,22 +553,75 @@ class Manager:
         return busy is None
 
     def _scan_loop(self) -> None:
-        while not self._stop.is_set():
-            if not self._claim():
-                self._stop.wait(SCAN_SECONDS)
-                continue
-            try:
-                self.scan_once()
-                self._publish()
-                error = None
-            except Exception as e:  # never let discovery die
-                error = f"{type(e).__name__}: {e}"
-                if error != self.scan_error:
-                    log.exception("device scan failed")
-            if error != self.scan_error:  # once per new error, and once when it's gone
-                self.scan_error = error
-                self.on_change(None, "scan_error", error)
-            self._stop.wait(SCAN_SECONDS)
+        """Look for devices when a hidraw node comes, goes or changes (hotplug), and every
+        FALLBACK_SCAN_SECONDS in case an event was missed. Every SCAN_SECONDS instead without hotplug
+        events (the Flatpak has its own network namespace, which the kernel and udev don't send them to),
+        while an open fails (udev may still be setting the permissions), after a failed scan, or while a
+        command has the devices. Between scans the thread sleeps, also saving the snapshot for diag
+        when a session's values change."""
+        monitor = None if audio.FLATPAK_ID else hotplug.open_monitor()
+        wake_r, wake_w = os.pipe2(os.O_NONBLOCK | os.O_CLOEXEC)
+        with self._wake_lock:
+            self._wake_w = wake_w
+        watched = [wake_r] + ([monitor] if monitor else [])
+        due = time.monotonic()
+        try:
+            while not self._stop.is_set():
+                if time.monotonic() >= due:
+                    due = time.monotonic() + self._scan_step(polling=monitor is None)
+                elif self._publish_due:
+                    self._publish_due = False
+                    self._publish()
+                ready, _w, _x = select.select(watched, [], [], max(0.0, due - time.monotonic()))
+                if wake_r in ready:
+                    try:
+                        while os.read(wake_r, 64):
+                            pass
+                    except BlockingIOError:  # emptied
+                        pass
+                if monitor in ready and monitor.hidraw_changed():
+                    due = min(due, time.monotonic() + SETTLE_SECONDS)
+        finally:
+            with self._wake_lock:
+                self._wake_w = None
+                os.close(wake_w)
+            os.close(wake_r)
+            if monitor:
+                monitor.close()
+
+    def _scan_step(self, polling: bool) -> float:
+        """One scan, unless a command has the devices; returns the seconds until the next."""
+        if not self._claim():
+            return SCAN_SECONDS
+        try:
+            self._publish_due = False  # saved below with the new devices
+            self.scan_once()
+            self._publish()
+            error = None
+        except Exception as e:  # never let discovery die
+            error = f"{type(e).__name__}: {e}"
+            if error != self.scan_error:
+                log.exception("device scan failed")
+        if error != self.scan_error:  # once per new error, and once when it's gone
+            self.scan_error = error
+            self.on_change(None, "scan_error", error)
+        with self._lock:
+            failed = bool(self._errors)
+        return SCAN_SECONDS if polling or failed or error else FALLBACK_SCAN_SECONDS
+
+    def _wake(self) -> None:
+        """Make the scan thread look at _stop and _publish_due now."""
+        with self._wake_lock:
+            if self._wake_w is not None:
+                try:
+                    os.write(self._wake_w, b"x")
+                except BlockingIOError:  # full: it will wake anyway
+                    pass
+
+    def _changed(self) -> None:
+        """A session's values changed or it went: the scan thread saves the snapshot for diag."""
+        self._publish_due = True
+        self._wake()
 
     def _publish(self) -> None:
         """Save what the sessions read from their devices for `hyperx-linux diag`, which can't open
@@ -558,9 +645,11 @@ class Manager:
             if self.sessions.get(session.key) is session:
                 del self.sessions[session.key]
                 log.info("disconnected %s (%s)", session.name, session.info.path)
+        self._changed()
         self.on_change(None, "devices", None)
 
     def _emit(self, session: Session, key: str, value: object) -> None:
+        self._changed()
         self.on_change(session, key, value)
 
     def list(self) -> list[Session]:

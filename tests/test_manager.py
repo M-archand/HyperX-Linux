@@ -187,6 +187,55 @@ class HeadsetDriver(StreamingDriver):
         HeadsetDriver.closed += 1
 
 
+class UnplugTests(SessionTestCase):
+    """A write cut off by unplugging the device is no error to show: the device is leaving."""
+
+    def failing_write(self, err, unplug_after=None):
+        s = self.session(StreamingDriver)
+
+        def write():
+            try:
+                raise OSError(err, os.strerror(err))
+            except OSError as e:
+                raise HidError(f"write failed: {e}") from e
+        if unplug_after is not None:
+            threading.Timer(unplug_after, s.node.close).start()  # the reader notices a moment later
+        with mock.patch.object(manager, "UNPLUG_WAIT_SECONDS", 0.3):
+            start = time.monotonic()
+            ok = s._safe(write, "keepalive")
+        return ok, time.monotonic() - start
+
+    def test_a_write_cut_off_by_unplugging_shows_nothing(self):
+        with self.assertLogs(manager.log, "INFO") as logs:
+            ok, _took = self.failing_write(manager.errno.EPROTO, unplug_after=0.1)
+        self.assertFalse(ok)
+        self.assertEqual(self.shown(), [])
+        self.assertIn("unplugged", logs.output[0])
+
+    def test_the_same_error_on_a_device_that_stays_is_shown(self):
+        with self.assertLogs(manager.log, "WARNING"):
+            ok, took = self.failing_write(manager.errno.EPROTO)
+        self.assertFalse(ok)
+        self.assertEqual(self.shown(), ["write failed: [Errno 71] Protocol error"])
+        self.assertGreaterEqual(took, 0.3)
+
+    def test_a_refusal_is_shown_at_once(self):
+        with self.assertLogs(manager.log, "WARNING"):
+            _ok, took = self.failing_write(manager.errno.EPIPE)
+        self.assertEqual(self.shown(), ["write failed: [Errno 32] Broken pipe"])
+        self.assertLess(took, 0.1)
+
+    def test_a_job_on_a_closed_node_shows_nothing(self):
+        s = self.session(StreamingDriver)
+        s.node.close()
+
+        def write():
+            raise HidError("write failed: device closed")
+        with self.assertLogs(manager.log, "INFO"):
+            self.assertFalse(s._safe(write))
+        self.assertEqual(self.shown(), [])
+
+
 class EngineStopTests(SessionTestCase):
     """Engine work that starts processes and _stop_audio() take turns: nothing outlives the session."""
 
@@ -533,8 +582,8 @@ class ManagerScanTests(unittest.TestCase):
                 mock.patch("traceback.print_exc"):
             m.start()
             time.sleep(0.2)
-            m._stop.set()
-            m._thread.join(1)
+            m.stop()
+            self.assertFalse(m._thread.is_alive())
         # three failures in a row: one event; then one when it's gone
         self.assertEqual(events, [("scan_error", "RuntimeError: boom"), ("scan_error", None)])
         self.assertEqual(m.errors, {})  # not shown as a device without permission
@@ -598,11 +647,114 @@ class ManagerScanTests(unittest.TestCase):
             command.release()
             time.sleep(0.1)
             m.stop()
-            m._thread.join(1)
+            self.assertFalse(m._thread.is_alive())
         self.assertEqual(events, [("busy", "hyperx-linux listen"), ("busy", None)])  # once each
         self.assertTrue(scans)
         command.acquire()  # stop() let the devices go
         command.release()
+
+
+class FakeMonitor:
+    """hotplug.Monitor over a pipe: send() is a hidraw node coming or going."""
+
+    def __init__(self):
+        self.r, self.w = os.pipe2(os.O_NONBLOCK)
+
+    def fileno(self):
+        return self.r
+
+    def send(self):
+        os.write(self.w, b"x")
+
+    def hidraw_changed(self):
+        try:
+            return bool(os.read(self.r, 64))
+        except BlockingIOError:
+            return False
+
+    def close(self):  # by the scan loop as it ends, then again by the test's cleanup
+        if self.r is not None:
+            os.close(self.r)
+            os.close(self.w)
+            self.r = self.w = None
+
+
+class HotplugScanTests(unittest.TestCase):
+    """The scan runs when a device comes or goes, not every SCAN_SECONDS."""
+
+    def run_manager(self, monitor, flatpak=None, errors=None, open_monitor=None):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        m = manager.Manager(Config(os.path.join(tmp.name, "config.json")),
+                            DeviceLock(APP, [os.path.join(tmp.name, "devices.lock")]))
+        scans, published = [], []
+
+        def scan_once():
+            scans.append(time.monotonic())
+            if errors:
+                m._errors.update(errors)
+        patches = [mock.patch.object(m, "scan_once", scan_once),
+                   mock.patch.object(m, "_publish", lambda: published.append(len(scans))),
+                   mock.patch.object(manager.hotplug, "open_monitor", open_monitor or (lambda: monitor)),
+                   mock.patch.object(manager.audio, "FLATPAK_ID", flatpak),
+                   mock.patch.object(manager, "SCAN_SECONDS", 0.02),
+                   mock.patch.object(manager, "SETTLE_SECONDS", 0.02)]
+        for p in patches:
+            p.start()
+            self.addCleanup(p.stop)
+        m.start()
+        self.addCleanup(lambda: (m.stop(), self.assertFalse(m._thread.is_alive())))
+        return m, scans, published
+
+    def test_scans_once_then_waits_for_a_device(self):
+        monitor = FakeMonitor()
+        self.addCleanup(monitor.close)
+        _m, scans, _p = self.run_manager(monitor)
+        time.sleep(0.2)
+        self.assertEqual(len(scans), 1)  # at start; polling would have run ten
+        plugged = time.monotonic()
+        monitor.send()
+        self.assertTrue(wait_until(lambda: len(scans) == 2))
+        self.assertLess(scans[1] - plugged, 0.15)
+        monitor.send()  # the other nodes of the same plug, kernel and udev events: one scan
+        monitor.send()
+        time.sleep(0.15)
+        self.assertEqual(len(scans), 3)
+
+    def test_polls_without_hotplug_events(self):
+        _m, scans, _p = self.run_manager(None)
+        self.assertTrue(wait_until(lambda: len(scans) >= 5, 1.0))
+
+    def test_polls_in_the_flatpak(self):
+        opened = mock.Mock(side_effect=AssertionError("opened"))  # would never get an event there
+        _m, scans, _p = self.run_manager(None, flatpak="io.github.m_archand.HyperXLinux", open_monitor=opened)
+        opened.assert_not_called()
+        self.assertTrue(wait_until(lambda: len(scans) >= 5, 1.0))
+
+    def test_an_open_that_failed_is_retried_soon(self):
+        monitor = FakeMonitor()
+        self.addCleanup(monitor.close)
+        _m, scans, _p = self.run_manager(monitor, errors={"1-2": "no permission on /dev/hidraw5"})
+        self.assertTrue(wait_until(lambda: len(scans) >= 3, 1.0))  # udev may still be setting permissions
+
+    def test_changed_values_are_saved_for_diag_without_a_scan(self):
+        monitor = FakeMonitor()
+        self.addCleanup(monitor.close)
+        m, scans, published = self.run_manager(monitor)
+        self.assertTrue(wait_until(lambda: published == [1]))  # with the first scan
+        m._emit(None, "battery", 80)
+        self.assertTrue(wait_until(lambda: published == [1, 1]))
+        self.assertEqual(len(scans), 1)
+
+    def test_stop_wakes_a_waiting_scan_thread(self):
+        monitor = FakeMonitor()
+        self.addCleanup(monitor.close)
+        m, _s, _p = self.run_manager(monitor)
+        time.sleep(0.05)  # waiting, for up to FALLBACK_SCAN_SECONDS
+        start = time.monotonic()
+        m.stop()
+        self.assertFalse(m._thread.is_alive())
+        self.assertLess(time.monotonic() - start, 0.5)
 
 
 if __name__ == "__main__":
