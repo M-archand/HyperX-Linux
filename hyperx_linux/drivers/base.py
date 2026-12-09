@@ -1,4 +1,4 @@
-"""Driver contract. One subclass per device family; see docs/CONTRIBUTING.md."""
+"""Driver contract. One subclass per device family; see CONTRIBUTING.md."""
 from __future__ import annotations
 
 from enum import Enum

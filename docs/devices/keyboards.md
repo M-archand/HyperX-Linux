@@ -352,7 +352,7 @@ Licences marked "none declared" were used for facts only (offsets, byte values);
 Source: static analysis of NGENUITY Legacy 2.38, namespace `NGenuity2.Devices.Keyboard.Origins65`
 (`CMDKBAlloyOrigins65*`, `KeyboardAlloyOrigins65`, `ProfileAlloyOrigins65`). Every command below was
 sent to a real keyboard (`03F0:038F`, firmware 21.04, the version NGENUITY ships) and acknowledged.
-Driver: `hyperx_linux/drivers/origins65.py`, tests: `tests/test_origins65.py`.
+Driver: `hyperx_linux/drivers/ngenuity_kb.py`, tests: `tests/test_origins65.py`.
 
 **Transport.** NGENUITY talks to interface 3 (`MI_03`), which Linux can't bind (it has only an OUT
 endpoint: `usbhid: couldn't find an input interrupt endpoint`). The firmware answers the same feature
