@@ -201,7 +201,9 @@ class ButtonMapper:
         self._held: set[int] = set()  # raw: keys passed on as pressed
         self._dropped = False  # raw: the kernel dropped events, skip to the end of the frame
         self._closed = False
-        self._close_lock = threading.Lock()
+        # one at a time: _update() (the session worker), stop() and close() (that worker, the GTK thread on
+        # quit, the hidraw reader on unplug) and the reader's _give_back(); reentrant, as close() stops
+        self._lock = threading.RLock()
         self._worker = threading.Thread(target=self._run_jobs, name="button-actions", daemon=True)
         self._worker.start()
 
@@ -270,11 +272,12 @@ class ButtonMapper:
     # -------------------------------------------------------------- reading
     def _update(self) -> None:
         """Hold the input device while a button is remapped; let it go otherwise."""
-        want = bool(self.remap) and not self._closed
-        if want and self._fd is None:
-            self._open()
-        elif not want and self._fd is not None:
-            self.stop()
+        with self._lock:
+            want = bool(self.remap) and not self._closed
+            if want and self._fd is None:
+                self._open()
+            elif not want and self._fd is not None:
+                self.stop()
 
     def _open(self) -> None:
         try:
@@ -330,32 +333,35 @@ class ButtonMapper:
             pass
 
     def stop(self) -> None:
-        if self._fd is None:
-            return
-        self._end_repeats(abort=True)
-        os.write(self._stop_w, b"x")
-        if self._thread:
-            self._thread.join(timeout=2)
-        os.read(self._stop_r, 64)
-        if self._grabbed:
-            self._ungrab()
-        os.close(self._fd)
-        self._fd, self._grabbed, self._thread = None, False, None
-        if self._virtual:
-            self._virtual.close()
-            self._virtual = None
+        with self._lock:
+            if self._fd is None:
+                return
+            # taken first: a reader that ends meanwhile sees it isn't its to clean up (_give_back)
+            thread, self._thread = self._thread, None
+            self._end_repeats(abort=True)
+            os.write(self._stop_w, b"x")
+            if thread:
+                thread.join(timeout=2)
+            os.read(self._stop_r, 64)
+            if self._grabbed:
+                self._ungrab()
+            os.close(self._fd)
+            self._fd, self._grabbed = None, False
+            if self._virtual:
+                self._virtual.close()
+                self._virtual = None
 
     def close(self) -> None:
         """stop() for good, when the session ends: also end the actions worker and close the stop pipe.
         stop() alone keeps them, because a remap later takes the buttons again."""
-        with self._close_lock:
+        with self._lock:
             if self._closed:
                 return
             self._closed = True
-        self.stop()
-        self._jobs.put(None)  # the worker ends once the action in progress (if any) is done
-        os.close(self._stop_r)
-        os.close(self._stop_w)
+            self.stop()
+            self._jobs.put(None)  # the worker ends once the action in progress (if any) is done
+            os.close(self._stop_r)
+            os.close(self._stop_w)
 
     def _read(self) -> None:
         """The reader thread. If it ends for any reason but stop(), it gives the device back to the desktop:
@@ -454,13 +460,23 @@ class ButtonMapper:
 
     def _give_back(self) -> None:
         """The reader ended without stop(): let go of the grab, end the repeating macros (no release will
-        come to end a hold) and destroy the virtual device, so the kernel releases what it held pressed."""
-        if self._grabbed:
-            self._ungrab()
-        self._end_repeats(abort=True)
-        if self._virtual:
-            self._virtual.close()
-            self._virtual = None
+        come to end a hold) and destroy the virtual device, so the kernel releases what it held pressed.
+        If stop() runs meanwhile, it does all that itself, and it waits for this thread with the lock held."""
+        me = threading.current_thread()
+        while not self._lock.acquire(timeout=0.05):
+            if self._thread is not me:
+                return
+        try:
+            if self._thread is not me:
+                return
+            if self._grabbed:
+                self._ungrab()
+            self._end_repeats(abort=True)
+            if self._virtual:
+                self._virtual.close()
+                self._virtual = None
+        finally:
+            self._lock.release()
 
     def _let_go(self, error: OSError) -> None:
         """Passing the events on failed: give the device back to the desktop rather than leave it dead."""

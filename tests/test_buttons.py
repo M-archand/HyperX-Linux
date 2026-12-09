@@ -446,5 +446,97 @@ class ReaderEnds(unittest.TestCase):
         self.assertIsNone(m._fd)
 
 
+
+class StopRaces(unittest.TestCase):
+    """stop() runs on the session worker, the GTK thread and the hidraw reader: one of them lets go."""
+
+    def grabbed_mouse(self):
+        m, virtual, _c, _d = mouse_mapper()
+        r, w = os.pipe()
+        self.addCleanup(os.close, w)
+        m._fd = r
+        m._thread = threading.Thread(target=m._read, daemon=True)
+        m._thread.start()
+        virtual.closes = 0
+
+        def close():
+            virtual.closes += 1
+        virtual.close = close
+        return m, virtual, r
+
+    def test_concurrent_stops_close_once(self):
+        m, virtual, fd = self.grabbed_mouse()
+        closed, real_close = [], os.close
+
+        def counting_close(n):
+            closed.append(n)
+            real_close(n)
+        start = threading.Barrier(4)
+        errors = []
+
+        def stop():
+            start.wait()
+            try:
+                m.stop()
+            except OSError as e:
+                errors.append(e)
+        threads = [threading.Thread(target=stop, daemon=True) for _ in range(4)]
+        with mock.patch.object(B.fcntl, "ioctl") as ioctl, mock.patch.object(B.os, "close", counting_close):
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(timeout=5)
+        self.assertFalse([t for t in threads if t.is_alive()], "a stop() is stuck reading the stop pipe")
+        self.assertEqual(errors, [])
+        self.assertEqual(closed.count(fd), 1)
+        self.assertEqual(virtual.closes, 1)
+        ioctl.assert_called_once_with(fd, B.EVIOCGRAB, 0)
+        self.assertIsNone(m._fd)
+
+    def test_a_reader_ending_during_stop_leaves_the_cleanup_to_it(self):
+        m, virtual, _fd = self.grabbed_mouse()
+        reader = m._thread
+        with mock.patch.object(B.fcntl, "ioctl") as ioctl:
+            with m._lock:  # as stop() holds it while it waits for the reader
+                giving_back = threading.Thread(target=m._give_back, daemon=True)
+                m._thread = giving_back
+                giving_back.start()
+                time.sleep(0.1)
+                self.assertTrue(giving_back.is_alive(), "waits for the lock while it is still the reader")
+                m._thread = None  # stop() took it
+                giving_back.join(timeout=1)
+                self.assertFalse(giving_back.is_alive(), "gave up instead of stalling stop()")
+            ioctl.assert_not_called()
+        self.assertTrue(m._grabbed)
+        self.assertEqual(virtual.closes, 0)
+        m._thread = reader
+        with mock.patch.object(B.fcntl, "ioctl"):
+            m.stop()
+
+    def test_close_during_update_waits_for_it(self):
+        m, _calls, _done = mapper()
+        opened = threading.Event()
+        release = threading.Event()
+
+        def slow_open():
+            opened.set()
+            release.wait(2)
+            m._fd = os.open(os.devnull, os.O_RDONLY)
+        m._open = slow_open
+        m.remap = {"previous": "sidetone"}
+        update = threading.Thread(target=m._update)
+        update.start()
+        self.assertTrue(opened.wait(2))
+        closing = threading.Thread(target=m.close, daemon=True)
+        closing.start()
+        time.sleep(0.1)
+        self.assertTrue(closing.is_alive(), "close() waits for the open in progress")
+        release.set()
+        update.join(timeout=2)
+        closing.join(timeout=2)
+        self.assertFalse(closing.is_alive())
+        self.assertIsNone(m._fd, "close() stopped what the update opened")
+
+
 if __name__ == "__main__":
     unittest.main()
