@@ -16,6 +16,14 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: python -m unittest -v
       - run: python -m hyperx_linux udev-rules
+  kernel:
+    # tests/test_buttons_kernel.py: the real input grab and uinput pass-through, which need the event
+    # nodes uinput creates (root); a failure instead of a skip if they can't run
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo modprobe uinput
+      - run: sudo HYPERX_KERNEL_TESTS=required python3 -m unittest -v tests.test_buttons_kernel
   lint:
     runs-on: ubuntu-latest
     steps:
