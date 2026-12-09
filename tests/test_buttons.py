@@ -1,5 +1,6 @@
 """Headset and mouse buttons given other actions (buttons.py), without real input devices."""
 import os
+import sys
 import tempfile
 import threading
 import time
@@ -306,6 +307,32 @@ class MouseButtons(unittest.TestCase):
         self.assertEqual(virtual.forwarded[1:],
                          [ev(uinput.EV_KEY, BTN_LEFT, 0) + SYN + ev(uinput.EV_REL, uinput.REL_Y, 1) + SYN])
 
+    def test_motion_passes_whole_without_looking_at_each_event(self):
+        m, virtual, _c, _d = mouse_mapper()
+        m.remap = {"back": "disabled"}
+        motion = (ev(uinput.EV_REL, uinput.REL_X, 5) + ev(uinput.EV_REL, uinput.REL_Y, -3) + SYN
+                  + ev(uinput.EV_REL, uinput.REL_WHEEL, -1) + ev(uinput.EV_REL, uinput.REL_WHEEL_HI_RES, -120) + SYN)
+        with mock.patch.object(m, "_filter", wraps=m._filter) as filter_, \
+                mock.patch.object(m, "_keys_down", return_value=0):
+            m.on_events(motion)
+            filter_.assert_not_called()
+            self.assertEqual(virtual.forwarded, [motion])
+            # a button, EV_MSC, SYN_DROPPED, a frame still being skipped or a torn read: one event at a time
+            for data in (ev(uinput.EV_KEY, BTN_LEFT, 1) + SYN, ev(EV_MSC, MSC_SCAN, 0x90004) + motion,
+                         ev(uinput.EV_SYN, uinput.SYN_DROPPED, 0) + motion, motion[:-1]):
+                filter_.reset_mock()
+                m._dropped = False
+                m.on_events(data)
+                filter_.assert_called_once_with(data)
+            m._dropped = True
+            filter_.reset_mock()
+            m.on_events(motion)
+            filter_.assert_called_once_with(motion)
+
+    def test_the_type_and_code_bytes(self):
+        event = ev(0x0102, 0x0304, -1)
+        self.assertEqual((event[B.TYPE_BYTE], event[B.CODE_BYTE]), (0x02, 0x04))  # the low bytes
+
     def test_a_failing_virtual_device_gives_the_mouse_back(self):
         m, virtual, _c, _d = mouse_mapper()
         errors = []
@@ -445,6 +472,52 @@ class ReaderEnds(unittest.TestCase):
         ioctl.assert_called_once_with(r, B.EVIOCGRAB, 0)
         self.assertIsNone(m._fd)
 
+
+
+class SwitchInterval(unittest.TestCase):
+    """While a mouse is taken, the reader thread gets the GIL sooner."""
+
+    def setUp(self):
+        self.before = sys.getswitchinterval()
+        self.addCleanup(sys.setswitchinterval, self.before)
+
+    def test_taking_the_mouse_lowers_it_until_it_is_let_go(self):
+        m, _virtual, _c, _d = mouse_mapper()
+        m._virtual, m._grabbed = None, False
+        m.event_path = os.devnull
+        m._read = lambda: None  # no reader: only the grab is looked at
+        m._wait_for_release = lambda: None
+        with mock.patch.object(B.uinput, "available", return_value=True), \
+                mock.patch.object(B.uinput, "VirtualInput", FakeVirtual), mock.patch.object(B.fcntl, "ioctl"):
+            m._open()
+            self.assertTrue(m._grabbed)
+            self.assertEqual(sys.getswitchinterval(), min(self.before, B.SWITCH_SECONDS))
+            m.stop()
+        self.assertEqual(sys.getswitchinterval(), self.before)
+
+    def test_counted_over_the_mice(self):
+        a, b = mouse_mapper()[0], mouse_mapper()[0]
+        a._quick_switch(True)
+        b._quick_switch(True)
+        a._quick_switch(True)  # twice the same way: still one
+        with mock.patch.object(B.fcntl, "ioctl"):
+            a._ungrab()
+            self.assertEqual(sys.getswitchinterval(), min(self.before, B.SWITCH_SECONDS))
+            a._ungrab()
+            self.assertEqual(sys.getswitchinterval(), min(self.before, B.SWITCH_SECONDS))
+            b._ungrab()
+        self.assertEqual(sys.getswitchinterval(), self.before)
+
+    def test_headsets_leave_it(self):
+        m, _calls, _done = mapper()
+        m.event_path = os.devnull
+        m._read = lambda: None
+        with mock.patch.object(B.uinput, "available", return_value=True), \
+                mock.patch.object(B.uinput, "VirtualInput", FakeVirtual), mock.patch.object(B.fcntl, "ioctl"):
+            m._open()
+            self.assertTrue(m._grabbed)
+            self.assertEqual(sys.getswitchinterval(), self.before)
+            m.stop()
 
 
 class StopRaces(unittest.TestCase):

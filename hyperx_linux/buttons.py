@@ -12,7 +12,8 @@ commands (D4, D5/D6) are unconfirmed, so this happens on the computer too. Left 
 The app takes the device's input node exclusively (EVIOCGRAB) while a button is remapped: a remapped
 button runs its action, the rest is passed on through a virtual device (uinput), so volume keeps
 working and the mouse keeps moving. A mouse's events are passed on as they come (motion, wheels, other
-buttons and the frame ends), one write per read, so the kernel's frames stay as they were.
+buttons and the frame ends), one write per read, so the kernel's frames stay as they were. A read of only
+motion, wheels and frame ends (most of them) is passed on whole, without looking at each event in Python.
 
 The input device is found through sysfs, which anyone can read; reading its events needs the udev
 rule from `hyperx-linux udev-rules`.
@@ -27,6 +28,7 @@ import queue
 import select
 import struct
 import subprocess
+import sys
 import threading
 import time
 from dataclasses import dataclass
@@ -42,6 +44,11 @@ KEY_BYTES = 96  # (KEY_MAX + 1) / 8
 EVIOCGKEY = 0x80004518 | KEY_BYTES << 16  # _IOR('E', 0x18, KEY_BYTES): the keys and buttons held now
 EV_KEY = 0x01
 FORWARD = (uinput.EV_SYN, EV_KEY, uinput.EV_REL)  # what a mouse's events are passed on as (not EV_MSC)
+MOTION_TYPES = bytes((uinput.EV_SYN, uinput.EV_REL))  # a read of only these passes on whole (_motion_only)
+# where the low byte of an input_event's type and of its code is: native unsigned shorts after the timeval
+TYPE_BYTE = struct.calcsize("ll") + (sys.byteorder == "big")
+CODE_BYTE = TYPE_BYTE + 2
+SWITCH_SECONDS = 0.001  # the interpreter's thread switch interval while a mouse is taken (Python's: 0.005)
 RELEASE_WAIT_SECONDS = 2.0  # before taking a mouse, how long to wait at most for its buttons to be up
 REPEAT_GAP_MS = keymap.DEFAULT_GAP_MS  # between two runs of a macro that repeats (toggle, hold)
 # Linux key code -> (button id, label); the codes hid-input.c gives the consumer usages headsets send
@@ -66,6 +73,9 @@ DEVICE_ACTIONS = (("mic-mute", "Mute or unmute the microphone"), ("sidetone", "M
                   ("spatial", "Spatial audio on/off"))
 # how the error starts when the input device can't be opened: the window then shows how to fix the rules
 NO_INPUT_PERMISSION = "no permission to read the device's buttons"
+_switch_lock = threading.Lock()  # _quick_switch(): how many mappers hold a mouse, and the interval before
+_switch_users = 0
+_switch_saved = sys.getswitchinterval()
 
 
 def _bits(capabilities: str) -> int:
@@ -200,6 +210,7 @@ class ButtonMapper:
         self._abort = threading.Event()  # set by stop(): macros that repeat end at once
         self._held: set[int] = set()  # raw: keys passed on as pressed
         self._dropped = False  # raw: the kernel dropped events, skip to the end of the frame
+        self._quick = False  # raw: this mapper has the thread switch interval lowered (_quick_switch)
         self._closed = False
         # one at a time: _update() (the session worker), stop() and close() (that worker, the GTK thread on
         # quit, the hidraw reader on unplug) and the reader's _give_back(); reentrant, as close() stops
@@ -299,6 +310,8 @@ class ButtonMapper:
                     self._drain()
             except OSError:
                 self._grabbed = False
+        if self._grabbed and self.profile.raw:
+            self._quick_switch(True)
         if not self._grabbed:
             self._notify("error", "the buttons' own function still happens too: /dev/uinput isn't available "
                                   "(update the permissions)")
@@ -408,6 +421,27 @@ class ButtonMapper:
     def on_events(self, data: bytes) -> None:
         """Raw (mice): the input_event structs of one read, in order. A remapped button's events run its
         action instead; the rest is passed on unchanged in one write, SYN_REPORTs included and none added."""
+        out = data if self._motion_only(data) else self._filter(data)
+        if out and self._grabbed and self._virtual:
+            try:
+                self._virtual.forward(out)
+            except OSError as e:
+                self._let_go(e)
+
+    def _motion_only(self, data: bytes) -> bool:
+        """True for a read of only motion, wheels and frame ends: most of what a mouse sends, up to thousands
+        of events a second, which then passes on whole without unpacking each event. Checked with slices,
+        which run in C, on the low byte of every event's type and code: any other type (a button, EV_MSC)
+        or a code 3 (SYN_DROPPED, or a rare REL_RX) goes through _filter()."""
+        size = uinput.EVENT.size
+        if self._dropped or len(data) % size:
+            return False
+        return (not data[TYPE_BYTE::size].translate(None, MOTION_TYPES)
+                and uinput.SYN_DROPPED not in data[CODE_BYTE::size])
+
+    def _filter(self, data: bytes) -> bytes:
+        """on_events(), one event at a time: what of `data` is passed on, after the remapped buttons and
+        the lost frames are taken out and the releases lost with them are added."""
         size = uinput.EVENT.size
         out = []
         for i in range(0, len(data) - size + 1, size):
@@ -430,11 +464,7 @@ class ButtonMapper:
             elif type_ not in FORWARD:
                 continue
             out.append(data[i:i + size])
-        if out and self._grabbed and self._virtual:
-            try:
-                self._virtual.forward(b"".join(out))
-            except OSError as e:
-                self._let_go(e)
+        return b"".join(out)
 
     def _resync(self) -> list[bytes]:
         """After SYN_DROPPED a release may be lost: release what the device no longer holds, among the
@@ -457,6 +487,27 @@ class ButtonMapper:
         except OSError:
             pass
         self._grabbed = False
+        self._quick_switch(False)
+
+    def _quick_switch(self, on: bool) -> None:
+        """While a mouse is taken, all its motion goes through the reader thread. The lighting renderers,
+        pw-dump parsing and the GTK loop compete with it for the GIL, which Python hands over every 5 ms by
+        default: ask for 1 ms meanwhile, so the pointer gets less lag and jitter. Counted over the mappers;
+        the interval goes back once none holds a mouse. Calling it twice the same way changes nothing."""
+        global _switch_users, _switch_saved
+        with _switch_lock:
+            if self._quick == on:
+                return
+            self._quick = on
+            if on:
+                if not _switch_users:
+                    _switch_saved = sys.getswitchinterval()
+                    sys.setswitchinterval(min(_switch_saved, SWITCH_SECONDS))
+                _switch_users += 1
+            else:
+                _switch_users -= 1
+                if not _switch_users:
+                    sys.setswitchinterval(_switch_saved)
 
     def _give_back(self) -> None:
         """The reader ended without stop(): let go of the grab, end the repeating macros (no release will
