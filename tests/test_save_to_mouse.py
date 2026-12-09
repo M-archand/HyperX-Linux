@@ -109,12 +109,13 @@ class HasteSave(unittest.TestCase):
                 t.join(1)
         self.node.on_send = hook
 
-    def expected(self, link=True):
+    def expected(self, link=True, polling=()):
+        """The whole save; polling = the D0 write, when the mouse's rate differs from the app's."""
         t = [w(0x46)] if link else []
-        t.append(w(0xD3, 1, 0, 1, 0x1F))
+        t += [w(0x50, 3), w(0xD3, 1, 0, 1, 0x1F)]
         for i, (steps, color) in enumerate(STAGES):
             t += [w(0xD3, 2, i, 2, steps, 0), w(0xD3, 3, i, 3, *color)]
-        t += [w(0xD3, 5, 0, 1, 1, 1), w(0xD3, 0, 0, 1, 2), w(0xD0, 0, 0, 1, 0),
+        t += [w(0xD3, 5, 0, 1, 1, 1), w(0xD3, 0, 0, 1, 2), *polling,
               w(0xD2, 0, 0x40, 8, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0x64, 0), ("sleep", 0.05)]
         for p in range(6):
             t += [w(0xDA, 1, p, 0x3C, *((0x80, 0x40, 0x00) if p == 0 else ())), ("sleep", 0.1)]
@@ -194,6 +195,29 @@ class HasteSave(unittest.TestCase):
         self.assertEqual(self.node.written[-2:], [pkt(0xD3, 5, 0, 1, 1, 1), pkt(0x53, 0, 0)])
         self.assertIsNone(progress(self.rec)[-1])
 
+    def test_polling_already_right_is_not_written(self):
+        # the Haste Wireless refused a D0 at its current rate (hardware, 2026-12-09): the save must not need it
+        self.answers[0xD0] = frame(0xD0, 0, 0, 0x02, 0xEC, 0x00)
+        self.deliver(frame(0xDE, 0xFF, 0x00, 0x02, 0xEC, 0xAC))
+        self.d.apply("save_to_mouse", None)
+        self.assertEqual(self.node.timeline, self.expected())
+        self.assertNotIn(0xD0, self.written_ops())
+
+    def test_polling_differs(self):
+        self.answers[0x50] = frame(0x50, 0x03, *bytes(51), 0x03)  # [53] = 3: the mouse runs at 1000 Hz
+        self.deliver(frame(0xDE, 0xFF, 0x00, 0x02, 0xEC, 0xAC))
+        self.d.apply("save_to_mouse", None)  # the app shows 125 Hz
+        self.assertEqual(self.node.timeline, self.expected(polling=[w(0xD0, 0, 0, 1, 0)]))
+
+    def test_polling_differs_and_refused(self):
+        self.answers[0x50] = frame(0x50, 0x03, *bytes(51), 0x03)
+        self.answers[0xD0] = frame(0xD0, 0, 0, 0x02, 0xEC, 0x00)
+        with self.assertRaisesRegex(ValueError, "refused D0 00; nothing was saved"):
+            self.d.apply("save_to_mouse", None)
+        self.assertFalse(any(op in (0xD2, *SAVE_OPS) for op in self.written_ops()))
+        self.assertEqual(self.node.written[-2:], [pkt(0xD0, 0, 0, 1, 0), pkt(0x53, 0, 0)])
+        self.assertIsNone(progress(self.rec)[-1])
+
     def test_offline(self):
         self.answers[0x46] = frame(0x46, 0, 0, 0x01, 0x00)  # the receiver: mouse asleep
         with self.assertRaisesRegex(ValueError, "off or out of range"):
@@ -225,7 +249,7 @@ class HasteSave(unittest.TestCase):
         self.deliver(frame(0xDE, 0xFF, 0x00, 0x02, 0xEC, 0xAC))
         self.d.apply("save_to_mouse", None)
         self.assertEqual(self.node.timeline, self.expected(link=False))
-        self.assertEqual(self.node.written[0], pkt(0xD3, 1, 0, 1, 0x1F))
+        self.assertEqual(self.node.written[0], pkt(0x50, 3))  # no 46 on the cable
 
 
 class DartSave(unittest.TestCase):

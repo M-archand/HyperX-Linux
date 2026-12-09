@@ -250,7 +250,7 @@ event:    FF 03 ...                                unprompted
 | Config dump | `50 03` | Dart: `[4]`/`[5]` LED effect of zone 0/1, `[6]` enabled stages, `[7..8]` sniper DPI, `[9..18]` 5 DPIs, `[19..33]` 5 stage colours, `[34..51]` 6 buttons, **`[52]` polling code**. Haste Wireless: DPIs from `[10..19]` (x100), colours `[20..34]`, buttons `[35..52]`, **`[53]` polling code** | Polling code 0..3 = 125/250/500/1000 Hz. | Hardware |
 | Read DPI | `53 00 00` | `[4]` active stage, `[5]` stage mask, `[6..7]` min, `[8..9]` max, `[10..11]` sniper, `[12..21]` 5 stage DPIs (u16), `[22..36]` 5 colours; Haste Wireless adds **`[37]` lift-off (1 = 1 mm, 2 = 2 mm)** | **Dart: DPI = value * 50** (max `0x140` = 16000). **Haste Wireless: DPI = value * 100** (max `A0` = 160). The Dart-style offsets are the correct ones; one community driver reads them shifted. | Hardware |
 | Read LED | `52 00 00` | `[4]` effect (high nibble) / sub-mode, `[5]` sub-mode, `[6]` speed, `[7]` brightness, `[8..10]` colour 1, `[11..13]` colour 2, zone 1 from `[14]` | Reflects the RAM block that `D2` modifies. | Hardware |
-| Polling | `D0 00 00 01 p` | echo | p: 0 = 125, 1 = 250, 2 = 500, 3 = 1000 Hz; p >= 4 is error 4. Persist with `DE 00`. | Hardware |
+| Polling | `D0 00 00 01 p` | echo | p: 0 = 125, 1 = 250, 2 = 500, 3 = 1000 Hz; p >= 4 is error 4. Persist with `DE 00`. **Haste Wireless through the receiver: once refused (`D0 00 00 02 EC 00`) at its current rate, inside a save (2026-12-09)**; whether it accepts a different rate is not confirmed. A refused polling change is shown as an error. | Hardware (Dart); Haste Wireless: Official (NGENUITY capture), refusal seen on hardware |
 | Low-battery threshold | `D1 00 00 01 v` | echo | v 5-25. Persist with `DE 01`. **Not sent.** | Hardware (Dart) |
 | LED | `D2 zz ee 08 R1 G1 B1 R2 G2 B2 BR SP` | echo | `zz`: 00 logo, 10 scroll wheel, 20 both (Dart); Haste Wireless has one zone, `zz` = 00. `ee`: high nibble effect (0 static, 1 spectrum, 2 breathing, 3 reactive, 4 play the uploaded frames), low nibble sub-mode. `BR` 0..`0x64`. `SP` 0..255, 0 fastest. Static colour: `ee`=00, `SP`=00. **Haste Wireless: the mouse returns to its saved config about 2 s later**, so the colour must be streamed. Effect 4 (Haste Wireless, NGENUITY Legacy 2.38): header `D2 00 40 08 FF FF FF 00 00 00 64 00`, sent only inside the save sequence; the frames (`DA`) carry the colour already scaled by brightness, so when `52` reports effect 4 the driver keeps the app's brightness. | Hardware; effect 4: NGENUITY Legacy 2.38 (static analysis) |
 | Select DPI stage | `D3 00 00 01 s` | echo | s 0-4, must be enabled in the mask (else error 4; Haste Wireless: `02 EC 00`). Applies immediately. | Hardware |
@@ -346,13 +346,14 @@ every button edge and on wake; there is no periodic heartbeat.
   - Haste Wireless (receiver and cable): `46` check on the receiver, then the preconditions, before any
     write: the stage table, polling rate and lift-off read from the mouse, and a colour picked; otherwise
     nothing is sent. RAM sync with acknowledged writes, in Legacy's DPI apply order: `D3 01` (mask),
-    `D3 02`/`D3 03` per enabled stage, `D3 05`, `D3 00`, `D0` (no `DE 03`); a refused write stops the run
-    before any lighting packet or `DE`. Then the lighting upload, plain writes with Legacy's pauses: the `D2`
-    header with effect 4 (`D2 00 40 08 FF FF FF 00 00 00 64 00`), 50 ms; six `DA 01 p 3C` pages (page 0
-    holds the colour scaled by brightness, the rest is zeros), 100 ms after each; `D9 00 00 03 55 01 23`,
-    10 ms; `DB 55`, 500 ms; `DB AA`. Then `DE FF`, 10 ms, a wait of up to 3 s for the `DE` report, 3 s more
-    whether it came or not, and a re-read of `53`/`50 03`/`52`. A missing `DE` report, or one with an error
-    code, is reported as a failure after the re-read.
+    `D3 02`/`D3 03` per enabled stage, `D3 05`, `D3 00`, then `D0` only if a fresh `50 03` read shows a
+    different polling rate (no `DE 03`); a refused write stops the run before any lighting packet or `DE`.
+    Then the lighting upload, plain writes with Legacy's pauses: the `D2` header with effect 4
+    (`D2 00 40 08 FF FF FF 00 00 00 64 00`), 50 ms; six `DA 01 p 3C` pages (page 0 holds the colour scaled
+    by brightness, the rest is zeros), 100 ms after each; `D9 00 00 03 55 01 23`, 10 ms; `DB 55`, 500 ms;
+    `DB AA`. Then `DE FF`, 10 ms, a wait of up to 3 s for the `DE` report, 3 s more whether it came or not,
+    and a re-read of `53`/`50 03`/`52`. A missing `DE` report, or one with an error code, is reported as a
+    failure after the re-read.
   - Dart (receiver and cable): `46` check on the receiver and a colour picked; `D2 20 00 08 R G B R G B BR 00`
     with the colour and brightness (its reply read; refused = nothing saved), `DE FF` with its reply, about
     1 s, the re-read.

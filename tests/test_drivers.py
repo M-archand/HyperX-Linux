@@ -313,6 +313,14 @@ class HasteWirelessStages(unittest.TestCase):
         self.d.apply("polling", 500)
         self.assertEqual(self.d.values["polling"], 500, "accepted, so shown at once")
 
+    def test_refused_polling_is_reported(self):
+        mouse = self.node.responder
+        self.node.responder = lambda p: frame(0xD0, 0, 0, 0x02, 0xEC, 0x00) if p[1] == 0xD0 else mouse(p)
+        before = self.d.values["polling"]
+        with self.assertRaisesRegex(ValueError, "refused the polling rate"):
+            self.d.apply("polling", 500 if before != 500 else 250)
+        self.assertEqual(self.d.values["polling"], before)
+
     def test_only_what_changed_is_written(self):
         self.d.apply("dpi_stages", self.edit(s1={"dpi": 1000}))
         self.assertEqual(self.d3(), ["d3 02 01 02 0a 00"])  # 1000 / 100, not / 50

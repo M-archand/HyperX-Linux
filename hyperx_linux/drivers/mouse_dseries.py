@@ -238,6 +238,8 @@ class DSeriesMouse(Driver):
             code = next(c for c, hz in POLLING.items() if hz == int(value))
             if self._cmd(0xD0, 0x00, 0x00, 0x01, code):
                 self.set_value("polling", int(value))
+            elif self.online is not False:
+                raise ValueError("the mouse refused the polling rate (D0 00)")
         elif control_id == "dpi_stage":
             stage = int(value) - 1
             with self._dpi_lock:
@@ -497,9 +499,13 @@ class HasteWireless(DSeriesMouse):
             if mask >> i & 1:
                 steps = stage["dpi"] // self.dpi_unit
                 cmds += [(0xD3, 0x02, i, 0x02, steps & 0xFF, steps >> 8), (0xD3, 0x03, i, 0x03, *stage["color"])]
+        cmds += [(0xD3, 0x05, 0x00, 0x01, lift, lift), (0xD3, 0x00, 0x00, 0x01, table["active"])]
+        # D0 only when the mouse's rate differs: through the receiver the Haste Wireless answered a D0 at its
+        # current rate with 02 EC 00 (refused) on 2026-12-09
         code = next(c for c, v in POLLING.items() if v == hz)
-        cmds += [(0xD3, 0x05, 0x00, 0x01, lift, lift), (0xD3, 0x00, 0x00, 0x01, table["active"]),
-                 (0xD0, 0x00, 0x00, 0x01, code)]
+        cfg = self._cmd(0x50, 0x03)
+        if cfg is None or cfg[self.polling_offset] != code:
+            cmds.append((0xD0, 0x00, 0x00, 0x01, code))
         for cmd in cmds:
             if self._cmd(*cmd) is None:
                 self._read_dpi()
