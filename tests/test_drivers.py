@@ -155,6 +155,61 @@ class DartMouse(unittest.TestCase):
         self.assertEqual(w[3], 0x03, "the write goes to the stage the button selected")
 
 
+class DSeriesBattery(unittest.TestCase):
+    """The session worker reads 51 while the reader thread takes the power state of FF 03."""
+
+    def setUp(self):
+        self.reply = [60, 0x00]  # level and power state of the next 51 reply
+        self.during_51 = None  # runs once, when the mouse has made its 51 reply and before the worker has it
+
+        def respond(pkt):
+            if pkt[0] == 0x00:
+                pkt = pkt[1:]
+            if pkt[0] == 0x46:
+                return frame(0x46, 0, 0, 0x01, 0x01)
+            if pkt[0] == 0x51:  # 3983 mV
+                reply = frame(0x51, 0, 0, 0x03, *self.reply, 0x0F, 0x8F, 0x0F)
+                hook, self.during_51 = self.during_51, None
+                if hook:
+                    hook()
+                return reply
+            return frame(*pkt[:12])  # echo
+        self.d = Dart(FakeNode(respond), Recorder())
+        self.d.refresh()
+
+    def on_thread(self, fn):
+        t = threading.Thread(target=fn, daemon=True)
+        t.start()
+        t.join(1)
+        self.assertFalse(t.is_alive(), "it waited for the other thread: a lock is held across a command")
+
+    def plug_in(self):
+        self.d.handle_input(frame(0xFF, 0x03, 0x01, 0x01, 0x01))  # FF 03: stage 2 (as now), charging, awake
+
+    def test_ff03_gives_the_power_state(self):
+        self.assertEqual(self.d.values["battery"], BatteryValue(60, False, False, 3983))
+        self.plug_in()
+        self.assertEqual(self.d.values["battery"], BatteryValue(60, True, False, 3983))
+
+    def test_ff03_during_a_read_keeps_its_power_state(self):
+        self.during_51 = lambda: self.on_thread(self.plug_in)  # newer than the reply the worker is waiting for
+        self.d.poll()
+        self.assertEqual(self.d.values["battery"], BatteryValue(60, True, False, 3983))
+
+    def test_a_read_during_ff03_keeps_its_level(self):
+        real, fired = self.d.set_value, []
+
+        def set_value(cid, value):
+            if cid == "battery" and not fired:  # a 51 read ends between FF 03's look at the battery and its write
+                fired.append(True)
+                self.reply[:] = [59, 0x01]
+                self.on_thread(self.d.poll)
+            real(cid, value)
+        self.d.set_value = set_value
+        self.plug_in()
+        self.assertEqual(self.d.values["battery"], BatteryValue(59, True, False, 3983))
+
+
 class FakeDSeriesMouse:
     """A Haste Wireless as it behaves on hardware (mice.md §2): it keeps its DPI table, answers writes
     with 02 EC AC (accepted) or 02 EC 00 (refused: DPI or colour of a disabled stage, a disabled stage

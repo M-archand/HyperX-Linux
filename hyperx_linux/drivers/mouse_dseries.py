@@ -54,6 +54,13 @@ class DSeriesMouse(Driver):
         c = self.control("dpi_stages")
         # narrowed to the range the mouse reports in 53; the session worker's only
         self._range = (c.min, c.max)
+        # the battery as (level, power state, millivolts), written by the session worker (_read_battery: 51)
+        # and by the node's reader thread (handle_input: the power byte of FF 03): read and written under
+        # _battery_lock, which is never held across a command or set_value(). _battery_seq counts the changes.
+        # None until 51 is read: FF 03 has no level
+        self._battery_lock = threading.Lock()
+        self._battery_seq = 0
+        self._battery: tuple[int, int, int | None] | None = None
 
     @property
     def keepalive_seconds(self):
@@ -102,21 +109,40 @@ class DSeriesMouse(Driver):
         self._read_battery()
 
     def _read_battery(self) -> None:
+        with self._battery_lock:
+            seq = self._battery_seq
         r = self._cmd(0x51, 0x00, 0x00)
         if r is None or r[4] == 0xFF:
             return
-        self._battery_from(r[4], r[5], r)
+        mv = (r[7] | r[8] << 8) if self.battery_mv else 0
+        with self._battery_lock:
+            old = self._battery
+            # unless an FF 03 event gave the power state after this read was sent: that event is newer than
+            # the reply, so its power state stays
+            power = old[1] if old is not None and self._battery_seq != seq else r[5]
+            voltage = mv if 2500 < mv < 5000 else (old[2] if old is not None else None)
+            self._battery = (r[4], power, voltage)
+            self._battery_seq += 1
+        self._publish_battery()
 
     battery_mv = False  # Dart reports millivolts in [7..8]
     charging_codes = (1,)  # power state byte of 51 / FF 03
     full_codes = (2,)
 
-    def _battery_from(self, level: int, power: int, r: bytes | None = None) -> None:
-        old = self.values.get("battery")
-        mv = (r[7] | r[8] << 8) if r is not None and self.battery_mv else 0
-        voltage = mv if 2500 < mv < 5000 else (old.voltage_mv if isinstance(old, BatteryValue) else None)
-        self.set_value("battery", BatteryValue(level=level, charging=power in self.charging_codes,
-                                               full=power in self.full_codes, voltage_mv=voltage))
+    def _publish_battery(self) -> None:
+        """Show the battery. As _publish_dpi(): set_value() runs without the lock, and a thread that the other's
+        change overtook meanwhile shows the battery again, so what is shown last is the battery as held."""
+        while True:
+            with self._battery_lock:
+                seq, battery = self._battery_seq, self._battery
+            if battery is None:
+                return
+            level, power, voltage = battery
+            self.set_value("battery", BatteryValue(level=level, charging=power in self.charging_codes,
+                                                   full=power in self.full_codes, voltage_mv=voltage))
+            with self._battery_lock:
+                if self._battery_seq == seq:
+                    return
 
     def _read_dpi(self) -> None:
         """53 00 00: the whole stage table (NGENUITY's Sensor page), lift-off on the Haste Wireless."""
@@ -267,9 +293,13 @@ class DSeriesMouse(Driver):
                         self._active = report[2]
                         self._dpi_seq += 1
                     self._publish_dpi()
-                old = self.values.get("battery")
-                if isinstance(old, BatteryValue):
-                    self._battery_from(old.level, report[3])
+                with self._battery_lock:
+                    old = self._battery
+                    if old is not None:  # the level comes from 51 only
+                        self._battery = (old[0], report[3], old[2])
+                        self._battery_seq += 1
+                if old is not None:
+                    self._publish_battery()
 
 
 def dseries_controls(lift_off: bool, battery: bool, step: int, low: int):
