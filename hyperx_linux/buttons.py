@@ -250,9 +250,12 @@ class ButtonMapper:
             self.remap = remap
             self._set_value("buttons", dict(remap))
         elif control_id == "button_macros":
-            self.macros = {n: dict(m) for n, m in dict(value or {}).items()}
-            for m in self.macros.values():
+            macros = {n: dict(m) for n, m in dict(value or {}).items()}
+            for name, m in macros.items():
                 keymap.parse_macro(m["steps"])
+                if m.get("mode", "once") not in dict(C.MACRO_MODES):
+                    raise ValueError(f"{name}: unknown mode {m['mode']!r}")
+            self.macros = macros  # only once all are valid
             self._set_value("button_macros", {n: dict(m) for n, m in self.macros.items()})
         else:
             raise KeyError(control_id)

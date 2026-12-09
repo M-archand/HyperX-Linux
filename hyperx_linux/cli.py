@@ -197,6 +197,9 @@ def parse(control: C.Control, args: list[str]):
         if not steps.strip():
             return {name: None}
         keymap.parse_macro(steps)
+        modes = [m for m, _label in C.MACRO_MODES]
+        if (mode or "once") not in modes:
+            raise SystemExit(f"unknown macro mode {mode!r}: use {', '.join(modes)}")
         return {name: {"steps": steps.strip(), "mode": mode or "once"}}
     if isinstance(control, C.Equalizer):
         presets = {name.lower(): list(g) for name, g in control.presets}

@@ -355,6 +355,14 @@ class MouseButtons(unittest.TestCase):
         m.check_actions(["ctrl+c", "media:next", "mouse:double-click", "macro:x", "run:true", "disabled"])
         mapper()[0].check_actions(["mic-mute"])  # headsets keep them
 
+    def test_a_macro_with_an_unknown_mode_is_refused_whole(self):
+        m, _virtual, _c, _d = mouse_mapper()
+        m.apply("button_macros", {"copy": {"steps": "ctrl+c", "mode": "once"}})
+        with self.assertRaises(ValueError):
+            m.apply("button_macros", {"copy": {"steps": "ctrl+c", "mode": "once"},
+                                      "paste": {"steps": "ctrl+v", "mode": "hlod"}})
+        self.assertEqual(list(m.macros), ["copy"])  # unchanged: the window can't show an unknown mode
+
     def test_macro_modes(self):
         m, virtual, _c, _d = mouse_mapper()
         m.macros = {"spam": {"steps": "a", "mode": "hold"}, "auto": {"steps": "b", "mode": "toggle"},

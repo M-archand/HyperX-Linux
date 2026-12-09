@@ -7,6 +7,7 @@ import types
 import unittest
 from unittest import mock
 
+from hyperx_linux import controls as C
 from hyperx_linux import manager
 from hyperx_linux.config import Config
 from hyperx_linux.drivers import DRIVERS
@@ -185,6 +186,58 @@ class HeadsetDriver(StreamingDriver):
 
     def close(self) -> None:
         HeadsetDriver.closed += 1
+
+
+class PickyDevice(StreamingDriver):
+    """Takes a level up to 10; wireless, so it can be off."""
+    wireless = True
+    controls = (C.Range("level", "Level", C.Group.AUDIO, readable=False, persist=True, min=0, max=20, step=1),)
+
+    def apply(self, control_id, value):
+        if self.online is False:
+            raise HidError("the headset is off")
+        if value > 10:
+            raise ValueError("refused")
+        self.set_value(control_id, value)
+
+
+class SavedOnceWrittenTests(SessionTestCase):
+    """A value is saved once the device or engine took it: a refused one isn't re-applied (and refused
+    again) at every reconnect."""
+
+    def set(self, s, control_id, value, live=False):
+        s.set(control_id, value, live)
+        jobs = s._engine_jobs if s.engine_for(control_id) else s._jobs
+        s._safe(jobs.get_nowait())  # as the worker runs it
+        return s.manager.config.device(s.driver_id).get(control_id)
+
+    def test_a_refused_value_is_not_saved(self):
+        s = self.session(PickyDevice)
+        s.driver.online = True
+        self.assertIsNone(self.set(s, "level", 15))
+        self.assertEqual(self.shown(), ["refused"])
+        self.assertEqual(self.set(s, "level", 5), 5)
+        self.assertEqual(self.set(s, "level", 15), 5)  # the last one it took
+
+    def test_a_device_that_is_off_gets_it_when_back(self):
+        s = self.session(PickyDevice)
+        s.driver.online = False
+        self.assertEqual(self.set(s, "level", 7), 7)  # _connect applies it on reconnect
+        self.assertEqual(self.shown(), ["the headset is off"])
+
+    def test_engine_values_too(self):
+        with mock.patch.object(manager.audio, "available", lambda: False), \
+                mock.patch.object(manager.buttons.ButtonMapper, "for_node", return_value=None):
+            s = self.session(HeadsetDriver)
+
+        def apply(cid, value, live):
+            if value == "rnnoise":
+                raise ValueError("the RNNoise plugin isn't installed (noise-suppression-for-voice)")
+        noise = manager.audio.noise_control((("off", "Off"), ("rnnoise", "RNNoise")))
+        s.audio = types.SimpleNamespace(controls=(noise,), apply=apply, stop=lambda: None,
+                                        handles=lambda cid: cid == "mic_noise")
+        self.assertIsNone(self.set(s, "mic_noise", "rnnoise"))
+        self.assertEqual(self.set(s, "mic_noise", "off"), "off")
 
 
 class UnplugTests(SessionTestCase):

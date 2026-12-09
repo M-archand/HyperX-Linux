@@ -375,12 +375,12 @@ class Session(Device):
         return next(c for c in self.controls if c.id == control_id)
 
     def set(self, control_id: str, value: object, live: bool = False) -> None:
-        """Write a control. live=True: intermediate value while dragging (EQ)."""
+        """Write a control, and save it once written (_write). live=True: a value while dragging (EQ),
+        saved too, as the drag's last one is the one that stays."""
         engine = self.engine_for(control_id)
         if engine:
-            if self.control(control_id).persist:
-                self.manager.config.set_device_value(self.driver_id, control_id, value)
-            self._submit_engine(lambda: engine.apply(control_id, value, live))
+            c = self.control(control_id)
+            self._submit_engine(lambda: self._write(c, value, lambda: engine.apply(control_id, value, live)))
             return
         if not self.writable:
             self.manager._emit(self, "error", "experimental driver: enable experimental drivers to change settings")
@@ -392,10 +392,23 @@ class Session(Device):
             self.manager._emit(self, "error", f"{c.title}: not confirmed on this model yet; enable experimental "
                                               "drivers to use it")
             return
-        if c.persist:
-            self.manager.config.set_device_value(self.driver_id, control_id, value)
         live_fn = getattr(self.driver, "write_eq_live", None) if live else None
-        self.submit(lambda: live_fn(value) if live_fn else self.driver.apply(control_id, value))
+        self.submit(lambda: self._write(c, value, (lambda: live_fn(value)) if live_fn
+                                        else (lambda: self.driver.apply(control_id, value)), device=True))
+
+    def _write(self, c: Control, value: object, write: Callable[[], None], device: bool = False) -> None:
+        """Run a control's write, then save the value if the control persists: only once the device or
+        engine took it, so a refused value isn't kept and refused again at every reconnect. A wireless
+        device that is off gets the value when it comes back (_connect applies what is saved), so a
+        write to it is saved even though it failed; the error is still shown."""
+        try:
+            write()
+        except EXPECTED_ERRORS:
+            if c.persist and device and self.driver.online is False:
+                self.manager.config.set_device_value(self.driver_id, c.id, value)
+            raise
+        if c.persist:
+            self.manager.config.set_device_value(self.driver_id, c.id, value)
 
     def refresh(self) -> None:
         self.submit(self.driver.refresh)

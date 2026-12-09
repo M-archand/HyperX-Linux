@@ -33,6 +33,13 @@ def keyboard_ids():
 
 
 class Values(unittest.TestCase):
+    def test_button_macros(self):
+        from hyperx_linux.buttons import MACROS
+        self.assertEqual(parse(MACROS, ["copy:hold=ctrl+c"]), {"copy": {"steps": "ctrl+c", "mode": "hold"}})
+        self.assertEqual(parse(MACROS, ["copy="]), {"copy": None})
+        with self.assertRaises(SystemExit):  # saved, the app couldn't play it nor the window show it
+            parse(MACROS, ["copy:hlod=ctrl+c"])
+
     def test_toggle(self):
         self.assertIs(parse(control("sidetone"), ["on"]), True)
         self.assertEqual(fmt(control("sidetone"), False), "off")
