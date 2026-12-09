@@ -228,9 +228,11 @@ event:    FF 03 ...                                unprompted
 ```
 
 - Read opcodes `50`-`57`; write opcodes `D0`-`DF` (`D0` polling, `D2` LED, `D3` DPI, `D4` buttons, `D5`/`D6`
-  macros, `DE` **save to EEPROM**). Write format: `<op> <sub> <index> <length> <data...>`; `[3]` is the data
-  length and the Dart firmware ignores it.
-- `D0`-`DF` change **RAM only** and never revert by themselves. Persistence needs `DE`.
+  macros, `D9`/`DA`/`DB` lighting store (Haste Wireless, only inside the save sequence), `DE` **save to
+  EEPROM**). Write format: `<op> <sub> <index> <length> <data...>`; `[3]` is the data length and the Dart
+  firmware ignores it.
+- The settings writes (`D0`-`D6`) change **RAM only** and never revert by themselves. Persistence needs `DE`;
+  the driver sends it only from "Save to mouse".
 - Unused reply bytes repeat the request, so send zeros.
 - Through a receiver, error code 5 (`.. .. .. 02 EC 05`) = mouse asleep or out of range: show "offline", not 0 %.
 - Timeout used by the other implementations: 1 s; 2 ms between writes in OpenRGB (sending colours too fast
@@ -250,7 +252,7 @@ event:    FF 03 ...                                unprompted
 | Read LED | `52 00 00` | `[4]` effect (high nibble) / sub-mode, `[5]` sub-mode, `[6]` speed, `[7]` brightness, `[8..10]` colour 1, `[11..13]` colour 2, zone 1 from `[14]` | Reflects the RAM block that `D2` modifies. | Hardware |
 | Polling | `D0 00 00 01 p` | echo | p: 0 = 125, 1 = 250, 2 = 500, 3 = 1000 Hz; p >= 4 is error 4. Persist with `DE 00`. | Hardware |
 | Low-battery threshold | `D1 00 00 01 v` | echo | v 5-25. Persist with `DE 01`. **Not sent.** | Hardware (Dart) |
-| LED | `D2 zz ee 08 R1 G1 B1 R2 G2 B2 BR SP` | echo | `zz`: 00 logo, 10 scroll wheel, 20 both (Dart); Haste Wireless has one zone, `zz` = 00. `ee`: high nibble effect (0 static, 1 spectrum, 2 breathing, 3 reactive), low nibble sub-mode. `BR` 0..`0x64`. `SP` 0..255, 0 fastest. Static colour: `ee`=00, `SP`=00. **Haste Wireless: the mouse returns to its saved config about 2 s later**, so the colour must be streamed. | Hardware |
+| LED | `D2 zz ee 08 R1 G1 B1 R2 G2 B2 BR SP` | echo | `zz`: 00 logo, 10 scroll wheel, 20 both (Dart); Haste Wireless has one zone, `zz` = 00. `ee`: high nibble effect (0 static, 1 spectrum, 2 breathing, 3 reactive, 4 play the uploaded frames), low nibble sub-mode. `BR` 0..`0x64`. `SP` 0..255, 0 fastest. Static colour: `ee`=00, `SP`=00. **Haste Wireless: the mouse returns to its saved config about 2 s later**, so the colour must be streamed. Effect 4 (Haste Wireless, NGENUITY Legacy 2.38): header `D2 00 40 08 FF FF FF 00 00 00 64 00`, sent only inside the save sequence; the frames (`DA`) carry the colour already scaled by brightness, so when `52` reports effect 4 the driver keeps the app's brightness. | Hardware; effect 4: NGENUITY Legacy 2.38 (static analysis) |
 | Select DPI stage | `D3 00 00 01 s` | echo | s 0-4, must be enabled in the mask (else error 4; Haste Wireless: `02 EC 00`). Applies immediately. | Hardware |
 | Enabled stages | `D3 01 00 01 m` | echo | Bit n = stage n (`1F` all). Send before per-stage commands. **Haste Wireless: every `D3 01` (even with the same mask) makes the first enabled stage active**, so select the stage again after it; disabling the active stage is accepted. | Hardware (Haste Wireless 2026-12) |
 | Stage DPI | `D3 02 s 02 lo hi` | echo | u16 in units of 50 (Dart) or 100 (Haste Wireless, `D3 02 s 02 v 00`, v 1-160: its `53 [6..7]` minimum is 1 = 100 DPI). Stage must be enabled (else error 2; Haste Wireless: `02 EC 00`). Applies to the sensor if it is the active stage. | Hardware |
@@ -258,7 +260,10 @@ event:    FF 03 ...                                unprompted
 | Sniper DPI | `D3 04 00 02 lo hi` | echo | Out-of-range values are silently ignored. | Hardware (Dart) |
 | Lift-off | Haste Wireless: `D3 05 00 01 v v` | echo | v 1 = 1 mm, 2 = 2 mm (repeated in `[5]`). The Dart has **no** lift-off (`D3 05` -> error 1). | Hardware (Haste Wireless) |
 | Buttons | `D4 b t 02 c x` | echo | Dart `b`: 0 left, 1 right, 2 middle, 3 forward, 4 back, 5 DPI; Haste Wireless: 3 back, 4 forward (reversed). `t`: 0 off, 1 mouse (c 1-5), 2 keyboard, 3 media (0-6), 4 macro, 7 special (c 8 = DPI cycle). **Not sent.** | Hardware |
-| Save | `DE k` | delayed echo | `FF` all, 0 config/polling, 1 battery, 2 LED, 3 DPI, 4 buttons, 5 macros. Writes EEPROM and briefly stalls the mouse. **Not sent.** | Hardware |
+| Frame count and interval | Haste Wireless: `D9 00 00 03 55 NN TT` | none awaited | `NN` frame count (<= 120), `TT` frame interval in ms (Legacy: 1000 / 20 - 15 = 35 = `23`); `[4]` = `55` is a constant. Plain write, only inside the save sequence. | NGENUITY Legacy 2.38 (static analysis) |
+| Lighting frames | Haste Wireless: `DA NN p 3C` + 20 x `R G B` | none awaited | Frame page `p` 0-5, always six pages; frame `20p + k` at `[4+3k..6+3k]`; pages past the last frame are zeros. The driver sends `DA 01 p 3C` with one frame on page 0. Plain write, only inside the save sequence. | NGENUITY Legacy 2.38 (static analysis) |
+| Lighting store | Haste Wireless: `DB 55`, then `DB AA` 500 ms later | none awaited | Start / commit of the lighting store (inferred from the `55`/`AA` pair and the pause). Plain writes, only inside the save sequence, never alone. | NGENUITY Legacy 2.38 (static analysis) |
+| Save | `DE k` | Haste Wireless: an input report with `[0]` = `DE` when the write ends (Legacy waits up to 3 s for it, then 3 s more; the immediate `DE FF 00 02 EC AC` answer also counts, as in Legacy). Dart: the reply is read | `FF` all, 0 config/polling, 1 battery, 2 LED, 3 DPI, 4 buttons, 5 macros. Writes EEPROM and briefly stalls the mouse. Sent only by "Save to mouse" (`DE FF`, once per run). | Hardware; the `DE` report: NGENUITY Legacy 2.38 (static analysis) |
 | Debounce (hidden) | `D0 54 78 00 p r` | echo | RAM only, unchecked. **Not sent.** | Unconfirmed |
 
 ### Commands: FPS Pro rev. CD (captured from NGENUITY, no echo)
@@ -279,16 +284,18 @@ Dart: `FF 03 s p a sn f btn` where `[2]` DPI stage, `[3]` power state (as in `51
 the receiver emits `FF 03 00 00 00` when the link drops), `[5]` sniper held, `[6]` factory reset just
 happened, `[7]` physical buttons (bit 0 left, 1 right, 2 middle, 3 forward, 4 back, 5 DPI). Haste Wireless:
 `[2]` stage, `[3]` charge (0/1/2), `[4]` 0 going to sleep / 1 awake (wireless only), `[7]` buttons (01 left,
-02 right, 04 middle, 08 back, 10 forward, 20 DPI), `[8]` shortcut function running. Sent on power change, on
+02 right, 04 middle, 08 back, 10 forward, 20 DPI), `[8]` shortcut function running; `[6]` = 1 makes NGENUITY
+Legacy reset its stored preset (a factory reset, as the Dart's `[6]`; inferred). Sent on power change, on
 every button edge and on wake; there is no periodic heartbeat.
 
 ### What the driver implements
 
 - **Dart / Dart cable / Haste Wireless / Haste Wireless cable** (`DSeriesMouse`): battery, DPI (200-16000),
   DPI stage 1-5, the DPI stage table (`dpi-stages`: active stage, enabled stages, DPI and colour of each
-  stage; the app's Sensor page, laid out like NGENUITY's), polling, colour, brightness; lift-off on the
-  Haste Wireless. Not implemented on the mouse: sniper DPI, button remapping (`D4`), macros (`D5`/`D6`), LED
-  effects, the low-battery threshold, hardware info, hidden debounce.
+  stage; the app's Sensor page, laid out like NGENUITY's), polling, colour, brightness, save to mouse
+  (`save-to-mouse`, experimental); lift-off on the Haste Wireless. Not implemented on the mouse: sniper DPI,
+  button remapping (`D4`), macros (`D5`/`D6`), LED effects (the saved lighting is one static frame), the
+  low-battery threshold, hardware info, hidden debounce.
 - **Buttons and macros on the computer** (`host_buttons`, `hyperx_linux/buttons.py`): while a button is
   remapped the app grabs the mouse's evdev node (the one with `BTN_LEFT` and `REL_X` on the same USB device;
   the receiver's keyboard and consumer nodes are skipped), runs the action of right, middle, back or forward,
@@ -309,7 +316,8 @@ every button edge and on wake; there is no periodic heartbeat.
   A remapped button's box shows its action. Left click is not shown; DPI is shown greyed out, as it is the
   firmware's. Haste Wireless: a photo whose wheel LED is see-through; Dart: our own drawing (`gui/art.py`).
 - Reads: `46` (link, receiver models), `51 00 00`, `53 00 00` (the whole stage table, min/max, lift-off),
-  `50 03` (polling only), `52 00 00` (brightness `[7]`, colour `[8..10]` when the effect nibble is 0).
+  `50 03` (polling only), `52 00 00` (brightness `[7]` unless the effect nibble is 4, colour `[8..10]` when
+  it is 0).
   Battery polled every 30 s; the `FF 03` event updates the active stage (and the DPI shown, from the last
   `53` read), power state and link, so the next DPI write goes to the stage the DPI button selected.
 - `dpi` changes **only the active stage** (`D3 02 <active> 02 ...`), clamped to the min/max in `53 [6..9]`:
@@ -323,23 +331,44 @@ every button edge and on wake; there is no periodic heartbeat.
   Wireless (RAM only, table written back afterwards). The CLI shows the table; it is edited in the app
   (`dpi` and `dpi-stage` stay for scripts).
 - Replies: an echo, or on the Haste Wireless `02 EC AC`, counts as accepted; any other `02 EC <code>` as
-  refused. The driver parses the Dart voltage from `[7..8]`
+  refused. Matching a reply uses `[0..2]`; error frames are treated as failures, and error 5 marks a
+  receiver model offline. The driver parses the Dart voltage from `[7..8]`
   (accepted only if 2500-5000 mV). Power states 1 and 2 count as charging and 3 as full on the Dart; on the
   Haste Wireless 1 is charging and 2 is full.
 - LED: `D2 <zone> 00 08 R G B R G B BR 00`, zone `20` (both) on the Dart, `00` on the Haste Wireless.
   Colour is sent only after the user picks one. The **Dart is not re-sent** (RAM value stays); the **Haste
-  Wireless is re-sent every 0.5 s** because it reverts after ~2 s.
-- **No `DE`.** Nothing is ever saved to the EEPROM, so a power cycle or a new NGENUITY session restores the
-  mouse's stored settings. Matching a reply uses `[0..2]`; error frames are treated as failures, and
-  error 5 marks a receiver model offline.
+  Wireless is re-sent every 0.5 s** because it reverts after ~2 s to its stored lighting ("Save to mouse"
+  stores the colour as one static frame). The re-send pauses while a save runs.
+- **Save to mouse** (`save-to-mouse`; experimental, so it needs "allow experimental drivers", and the app
+  asks for confirmation). The only place the driver sends `DE`, once per run, as NGENUITY Legacy 2.38's
+  "Save to Mouse" button. Until it is used, a power cycle or a new NGENUITY session restores the mouse's
+  stored settings.
+  - Haste Wireless (receiver and cable): `46` check on the receiver, then the preconditions, before any
+    write: the stage table, polling rate and lift-off read from the mouse, and a colour picked; otherwise
+    nothing is sent. RAM sync with acknowledged writes, in Legacy's DPI apply order: `D3 01` (mask),
+    `D3 02`/`D3 03` per enabled stage, `D3 05`, `D3 00`, `D0` (no `DE 03`); a refused write stops the run
+    before any lighting packet or `DE`. Then the lighting upload, plain writes with Legacy's pauses: the `D2`
+    header with effect 4 (`D2 00 40 08 FF FF FF 00 00 00 64 00`), 50 ms; six `DA 01 p 3C` pages (page 0
+    holds the colour scaled by brightness, the rest is zeros), 100 ms after each; `D9 00 00 03 55 01 23`,
+    10 ms; `DB 55`, 500 ms; `DB AA`. Then `DE FF`, 10 ms, a wait of up to 3 s for the `DE` report, 3 s more
+    whether it came or not, and a re-read of `53`/`50 03`/`52`. A missing `DE` report, or one with an error
+    code, is reported as a failure after the re-read.
+  - Dart (receiver and cable): `46` check on the receiver and a colour picked; `D2 20 00 08 R G B R G B BR 00`
+    with the colour and brightness (its reply read; refused = nothing saved), `DE FF` with its reply, about
+    1 s, the re-read.
+  - The colour keepalive pauses during the save. Host-side button remaps and macros are not saved: the
+    mouse keeps its old onboard button map. There is no automatic `DE 03` after DPI changes, and nothing is
+    saved on connect.
 - **FPS Pro CD** (`FPSProCD`): colour (`D8`, both zones the same, streamed at 4 Hz) and polling (`D0`).
   Nothing is read back (`readable=False`), so the values shown are only what the app last sent; polling
   is applied optimistically. No DPI, buttons or the `D0 04` packet are sent.
 
 ### Avoid
 
-- `DE k` outside an explicit "save" (30 ms of I2C per block, stalls the mouse; `DE 00` has a page-wrap bug
-  with custom LED arrays). `DF AA k` (loads RAM defaults, wipes current settings).
+- `DE k` outside an explicit save ("Save to mouse") (30 ms of I2C per block, stalls the mouse; `DE 00` has a
+  page-wrap bug with custom LED arrays). `DF AA k` (loads RAM defaults, wipes current settings).
+- `DB 55` / `DB AA`, `D9` and `DA` outside the save sequence (they rewrite the stored lighting; `DB` only as
+  the `55` / `AA` pair).
 - `D1 01` (writes EEPROM and **resets** the MCU), `D1 02`, `D1 94 78 ...`.
 - `D0 AA 55 D0 AA 55` (test mode: disables sleep, writes a sensor register), `D0 54 ...` (unchecked).
 - `D0 01` / `D0 02` (custom LED arrays: buffer overflow in stock firmware), `D6` with a wrong count.
@@ -358,6 +387,9 @@ from firmware code only; the voltage matches a capture. Haste Wireless: requests
 captures; replies were documented from the author's mouse but have no capture in the repo (medium-high).
 The `53 00 00` layout, the `02 EC AC` / `02 EC 00` write answers, `D3 00`-`D3 03` and the active-stage
 reset on `D3 01` were checked on a Haste Wireless receiver in 2026-12 (RAM only).
+The "Save to mouse" sequence of both mice (`D9`, `DA`, `DB`, effect 4, the `DE` report and Legacy's pauses)
+comes from static analysis of NGENUITY Legacy 2.38 (`NGenuity2Helper.exe`) and is not confirmed on hardware
+yet, hence the experimental flag.
 FPS Pro CD: **Official**, captures attached to an OpenRGB issue; the Dart's firmware knowledge is used only
 for the polling code table.
 
@@ -494,7 +526,7 @@ None of these has a driver.
 | [lbkeppler/lowerx](https://github.com/lbkeppler/lowerx) (`DeviceCatalog.swift`, from NGENUITY 2.38) | PID catalogue | no licence for code |
 | [signalrgb/signal-plugins](https://gitlab.com/signalrgb/signal-plugins) | cross-checks only | no licence file (facts only) |
 | [Barashkov-GO/mouse_driver](https://github.com/Barashkov-GO/mouse_driver) | Surge captured setup packet | no licence |
-| NGENUITY 3.1 (Rust hub) and NGENUITY Legacy 2.38 (`NGenuity2Helper.exe`) static analysis | authoritative DFU flags, interface numbers (Legacy), Universal command names | proprietary; only facts recorded |
+| NGENUITY 3.1 (Rust hub) and [NGENUITY Legacy 2.38](https://files.hyperx.com/software-installers/Ngenuity_Installer/HyperX_NGENUITY_Installer_2.38.0.0.exe) (`NGenuity2Helper.exe`) static analysis | authoritative DFU flags, interface numbers (Legacy), Universal command names, D-series Save to Mouse sequence (Legacy) | proprietary; only facts recorded |
 | [linux-hardware.org](https://linux-hardware.org/?id=usb:03f0-0fbd) | Fuse PID | public database |
 
 Not used: `chiritsuya/HyperX-Pulsefire-Surge` (executable download, no code), `niqore/Pulsefire-FPS-Pro-SDK`
