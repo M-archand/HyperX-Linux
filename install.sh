@@ -16,7 +16,7 @@ set -eu
 
 REPO="https://github.com/M-archand/HyperX-Linux"
 TARBALL="${HYPERX_LINUX_TARBALL:-$REPO/archive/refs/heads/main.tar.gz}"
-APP_ID="io.github.gabrielroncari.HyperXLinux"
+APP_ID="io.github.m_archand.HyperXLinux"
 BIN="$HOME/.local/bin/hyperx-linux"
 DATA="${XDG_DATA_HOME:-$HOME/.local/share}"
 DOWNLOADED="$DATA/hyperx-linux/app"

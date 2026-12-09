@@ -59,7 +59,7 @@ class RunActions(unittest.TestCase):
 
     def test_flatpak_runs_it_on_the_host(self):
         # the sandbox has no playerctl, notify-send or the user's scripts
-        self.assertEqual(self.popen("io.github.gabrielroncari.HyperXLinux"),
+        self.assertEqual(self.popen("io.github.m_archand.HyperXLinux"),
                          ["flatpak-spawn", "--host", "sh", "-c", "playerctl next"])
 
     def test_it_is_the_default(self):

@@ -18,7 +18,7 @@ jobs:
       - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
         with:
           bundle: hyperx-linux.flatpak
-          manifest-path: packaging/flatpak/io.github.gabrielroncari.HyperXLinux.yml
+          manifest-path: packaging/flatpak/io.github.m_archand.HyperXLinux.yml
           cache-key: flatpak-builder-${{ github.sha }}
       - if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v3

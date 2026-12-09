@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <component type="desktop-application">
-  <id>io.github.gabrielroncari.HyperXLinux</id>
+  <id>io.github.m_archand.HyperXLinux</id>
   <name>HyperX Linux</name>
   <summary>Control panel for HyperX headsets, mice, keyboards and microphones</summary>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
-  <developer id="io.github.gabrielroncari">
-    <name>Roncari</name>
+  <developer id="io.github.m_archand">
+    <name>M-archand</name>
   </developer>
   <description>
     <p>An unofficial replacement for NGENUITY on Linux: battery, microphone mute and monitoring,
@@ -14,7 +14,7 @@
     icon, notifications and a command line.</p>
     <p>Not affiliated with HP or HyperX.</p>
   </description>
-  <launchable type="desktop-id">io.github.gabrielroncari.HyperXLinux.desktop</launchable>
+  <launchable type="desktop-id">io.github.m_archand.HyperXLinux.desktop</launchable>
   <url type="homepage">https://github.com/M-archand/HyperX-Linux</url>
   <url type="bugtracker">https://github.com/M-archand/HyperX-Linux/issues</url>
   <content_rating type="oars-1.1"/>

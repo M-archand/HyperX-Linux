@@ -135,13 +135,13 @@ A Flatpak can't install udev rules by itself, so run this once (the app also sho
 permission):
 
 ```sh
-flatpak run io.github.gabrielroncari.HyperXLinux udev-rules | sudo tee /etc/udev/rules.d/70-hyperx-linux.rules
+flatpak run io.github.m_archand.HyperXLinux udev-rules | sudo tee /etc/udev/rules.d/70-hyperx-linux.rules
 sudo udevadm control --reload-rules && sudo udevadm trigger --subsystem-match=hidraw --action=change
 ```
 
 Without systemd, use `udev-rules --group hyperx` instead and add yourself to that group
 (`sudo groupadd -r hyperx && sudo usermod -aG hyperx $USER`). To build the Flatpak yourself:
-`flatpak-builder --user --install --force-clean build-dir packaging/flatpak/io.github.gabrielroncari.HyperXLinux.yml`.
+`flatpak-builder --user --install --force-clean build-dir packaging/flatpak/io.github.m_archand.HyperXLinux.yml`.
 
 ### Tested with
 
