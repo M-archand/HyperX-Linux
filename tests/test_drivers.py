@@ -1,4 +1,5 @@
 """Driver tests with replies taken from published captures (see docs/devices/*.md)."""
+import threading
 import unittest
 
 from hyperx_linux import controls as C
@@ -30,6 +31,9 @@ def sample_value(c):
 
 def frame(*data, size=64):
     return bytes(data).ljust(size, b"\0")
+
+
+PRESS = frame(0xFF, 0x03, 0x04, 0x00, 0x01, 0x00, 0x00, 0x20)  # FF 03: stage 5, awake, DPI button
 
 
 class Smoke(unittest.TestCase):
@@ -308,6 +312,42 @@ class HasteWirelessStages(unittest.TestCase):
         self.assertEqual((self.table()["active"], self.d.values["dpi"]), (4, 6400))
         self.d.apply("dpi_stages", self.edit(s4={"dpi": 7000}))
         self.assertEqual(self.d3(), ["d3 02 04 02 46 00"], "no D3 00: the mouse is already on stage 5")
+
+    def test_a_dpi_button_press_during_a_read_wins(self):
+        stuck = []
+
+        def respond(pkt):
+            reply = self.mouse(pkt)
+            if pkt[1] == 0x53 and not stuck:  # the reader gets the button's event before the worker has the reply
+                reader = threading.Thread(target=self.d.handle_input, args=(PRESS,), daemon=True)
+                reader.start()
+                reader.join(1)
+                stuck.append(reader.is_alive())
+            return reply
+        self.node.responder = respond
+        self.d.refresh()
+        self.assertEqual(stuck, [False], "handle_input() waited for the read: a lock is held across a command")
+        self.assertEqual((self.table()["active"], self.d.values["dpi_stage"], self.d.values["dpi"]), (4, 5, 6400))
+        self.mouse.writes.clear()
+        self.d.apply("dpi", 7000)
+        self.assertEqual(self.d3()[0], "d3 02 04 02 46 00", "the write goes to the stage the button selected")
+
+    def test_what_is_shown_ends_as_the_state(self):
+        real, fired, stuck = self.d.set_value, [], []
+
+        def set_value(cid, value):
+            real(cid, value)
+            if cid == "dpi_stages" and not fired:  # the button is pressed between two of the worker's values
+                fired.append(True)
+                reader = threading.Thread(target=self.d.handle_input, args=(PRESS,), daemon=True)
+                reader.start()
+                reader.join(1)
+                stuck.append(reader.is_alive())
+        self.d.set_value = set_value
+        self.mouse.active = 1
+        self.d.refresh()
+        self.assertEqual(stuck, [False])
+        self.assertEqual((self.table()["active"], self.d.values["dpi_stage"], self.d.values["dpi"]), (4, 5, 6400))
 
     def test_only_d3_dpi_commands(self):
         self.d.apply("dpi_stages", self.edit(active=1, s0={"enabled": False}, s3={"dpi": 900, "color": (1, 1, 1)}))

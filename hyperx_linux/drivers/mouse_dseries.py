@@ -8,6 +8,8 @@ DE (save to EEPROM) is never sent. Full notes: docs/devices/mice.md
 """
 from __future__ import annotations
 
+import threading
+
 from .. import dpi
 from ..controls import Battery, BatteryValue, Choice, Color, DpiStages, Group, Range
 from . import mouse_layouts
@@ -36,13 +38,22 @@ class DSeriesMouse(Driver):
 
     def __init__(self, node, notify):
         super().__init__(node, notify)
-        self._color: tuple[int, int, int] | None = None
+        self._color: tuple[int, int, int] | None = None  # the session worker's only, as _brightness
         self._brightness = 100
+        # the DPI state, written by the session worker (_read_dpi) and by the node's reader thread
+        # (handle_input: FF 03, the DPI button): read and written under _dpi_lock, which is never held across
+        # a command or set_value(). _dpi_seq counts the changes
+        self._dpi_lock = threading.Lock()
+        self._dpi_seq = 0
         self._mask = 0x1F
         self._active = 0
         self._dpis: list[int] = []  # DPI of each stage, from the last 53 read
+        # the five stages of the last 53 read, as in "dpi_stages" without "active"; replaced whole, never
+        # changed in place
+        self._stages: list[dict] | None = None
         c = self.control("dpi_stages")
-        self._range = (c.min, c.max)  # narrowed to the range the mouse reports in 53
+        # narrowed to the range the mouse reports in 53; the session worker's only
+        self._range = (c.min, c.max)
 
     @property
     def keepalive_seconds(self):
@@ -109,22 +120,49 @@ class DSeriesMouse(Driver):
 
     def _read_dpi(self) -> None:
         """53 00 00: the whole stage table (NGENUITY's Sensor page), lift-off on the Haste Wireless."""
+        with self._dpi_lock:
+            seq = self._dpi_seq
         r = self._cmd(0x53, 0x00, 0x00)
         if not r or r[4] >= 5:
             return
         unit = self.dpi_unit
-        self._active, self._mask = r[4], r[5]
         lo, hi = (r[6] | r[7] << 8) * unit, (r[8] | r[9] << 8) * unit
         c = self.control("dpi_stages")
         self._range = (max(c.min, lo), min(c.max, hi)) if 0 < lo < hi else (c.min, c.max)
-        self._dpis = [(r[12 + 2 * i] | r[13 + 2 * i] << 8) * unit for i in range(5)]
-        stages = [{"enabled": bool(self._mask >> i & 1), "dpi": self._dpis[i],
+        dpis = [(r[12 + 2 * i] | r[13 + 2 * i] << 8) * unit for i in range(5)]
+        stages = [{"enabled": bool(r[5] >> i & 1), "dpi": dpis[i],
                    "color": (r[22 + 3 * i], r[23 + 3 * i], r[24 + 3 * i])} for i in range(5)]
-        self.set_value("dpi_stages", {"active": self._active, "stages": stages})
-        self.set_value("dpi_stage", self._active + 1)
-        self.set_value("dpi", self._dpis[self._active])
+        with self._dpi_lock:
+            # unless an FF 03 event gave the stage after this read was sent (the DPI button moved it): that
+            # event is newer than the reply, so its stage stays
+            if self._dpi_seq == seq:
+                self._active = r[4]
+            self._mask, self._dpis, self._stages = r[5], dpis, stages
+            self._dpi_seq += 1
+        self._publish_dpi()
         if self.has_lift_off and r[37] in (1, 2):
             self.set_value("lift_off", r[37])
+
+    def _dpi_table(self) -> dict | None:
+        """The stage table as last read, with the stage that is active now; None before the first read."""
+        with self._dpi_lock:
+            return None if self._stages is None else {"active": self._active, "stages": self._stages}
+
+    def _publish_dpi(self) -> None:
+        """Show the DPI state. Both threads end their change here. set_value() calls the app, so it runs
+        without the lock; a thread that the other's change overtook meanwhile shows the state again, so
+        what is shown last is the state."""
+        while True:
+            with self._dpi_lock:
+                seq, active, dpis, stages = self._dpi_seq, self._active, self._dpis, self._stages
+            if stages is not None:
+                self.set_value("dpi_stages", {"active": active, "stages": stages})
+            self.set_value("dpi_stage", active + 1)
+            if dpis:
+                self.set_value("dpi", dpis[active])
+            with self._dpi_lock:
+                if self._dpi_seq == seq:
+                    return
 
     # ---------------------------------------------------------------- writes
     def apply(self, control_id: str, value) -> None:
@@ -134,14 +172,18 @@ class DSeriesMouse(Driver):
                 self.set_value("polling", int(value))
         elif control_id == "dpi_stage":
             stage = int(value) - 1
-            if not self._mask >> stage & 1:
+            with self._dpi_lock:
+                mask = self._mask
+            if not mask >> stage & 1:
                 raise ValueError(f"DPI stage {value} is disabled on the mouse")
             self._cmd(0xD3, 0x00, 0x00, 0x01, stage)
             self._read_dpi()
         elif control_id == "dpi":
             lo, hi = self._range
             steps = max(lo, min(hi, int(value))) // self.dpi_unit
-            self._cmd(0xD3, 0x02, self._active, 0x02, steps & 0xFF, steps >> 8)
+            with self._dpi_lock:
+                active = self._active
+            self._cmd(0xD3, 0x02, active, 0x02, steps & 0xFF, steps >> 8)
             self._read_dpi()
         elif control_id == "dpi_stages":
             self._write_stages(value)
@@ -165,10 +207,10 @@ class DSeriesMouse(Driver):
         A stage takes DPI and colour only while enabled, and only an enabled stage can be the active one;
         D3 01 makes the first enabled stage active (Haste Wireless, on hardware). So: enable, DPI and
         colour, move the active stage, disable, then set the active stage again after that D3 01."""
-        old = self.values.get("dpi_stages")
+        old = self._dpi_table()
         if old is None:
             self._read_dpi()
-            old = self.values.get("dpi_stages")
+            old = self._dpi_table()
             if old is None:
                 raise ValueError("the DPI stages have not been read from the mouse yet")
         new = dpi.checked(self.control("dpi_stages"), value, *self._range)
@@ -221,13 +263,10 @@ class DSeriesMouse(Driver):
                 # the DPI button is handled by the firmware: follow it, so the next DPI write goes to
                 # the stage that is live. Runs on the reader thread, so no request here: use the last read.
                 if report[2] < 5:
-                    self._active = report[2]
-                    self.set_value("dpi_stage", report[2] + 1)
-                    if self._dpis:
-                        self.set_value("dpi", self._dpis[report[2]])
-                    table = self.values.get("dpi_stages")
-                    if isinstance(table, dict):
-                        self.set_value("dpi_stages", {**table, "active": report[2]})
+                    with self._dpi_lock:
+                        self._active = report[2]
+                        self._dpi_seq += 1
+                    self._publish_dpi()
                 old = self.values.get("battery")
                 if isinstance(old, BatteryValue):
                     self._battery_from(old.level, report[3])

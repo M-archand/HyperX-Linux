@@ -1,7 +1,23 @@
 """Finds HyperX devices, opens a session per device and runs all device I/O off the UI thread.
 
 Device and discover() are shared with the command line, so both open a device the same way.
-Callbacks fire from worker threads; GUI code must hop to its main loop.
+
+Threads. The scan thread looks for devices and opens their sessions. Each session has a worker that does
+all its device I/O (polls, keep-alives and the jobs given to Session.submit()) and a second worker for its
+engines (audio graphs, button remaps). Each open node has a reader thread (hid.py) that runs the driver's
+handle_input() and hands Node.request() its reply. The button mapper has a reader and an actions thread of
+its own. The main loop and the quit thread call pause(), resume(), Session.set() and Session.stop(); a
+command the app does for hyperx-linux (cli.remote) and a headset button's action also call Session.set(),
+each on a thread of its own. What keeps them apart:
+
+1. Device I/O happens on the session worker only: give it the work with Session.submit().
+2. handle_input() does no device I/O and waits for nothing that a job holds across I/O, a sleep or a join:
+   the reader is what delivers the reply, so the request would time out.
+3. State that two threads share has a lock that covers memory reads and writes only (never a command, a
+   sleep, a join, or a set_value() / notify callback), or is replaced whole by one thread and read once by
+   the others. The comment at the attribute says which.
+4. Callbacks fire on these threads; GUI code hops to its main loop with GLib.idle_add
+   (hyperx_linux/gui/app.py).
 """
 from __future__ import annotations
 
@@ -462,8 +478,10 @@ class Manager:
         self._errors: dict[str, str] = {}  # usb path -> open error (e.g. permissions)
         self._failed: dict[str, NodeInfo] = {}  # usb path -> the node that couldn't be opened
         self.scan_error: str | None = None  # why looking for devices failed (a bug, not a device problem)
-        self.paused = False  # stop lighting keep-alives: the system going to sleep, or the session locked
-        self._pauses: set[str] = set()  # why: "sleep", "lock" (see pause())
+        # why the lighting keep-alives are stopped: "sleep", "lock" (see pause()). Read and changed under
+        # _pause_lock: the session workers read paused while pause() and resume() run on other threads
+        self._pauses: set[str] = set()
+        self._pause_lock = threading.Lock()
         self.on_change: Callable[[Session | None, str, object], None] = lambda s, k, v: None
         self._lock = threading.Lock()
         self._stop = threading.Event()
@@ -489,15 +507,23 @@ class Manager:
         with self._lock:
             return dict(self._failed)
 
+    @property
+    def paused(self) -> bool:
+        """The lighting keep-alives are stopped: the system is going to sleep, or the session is locked.
+        True while a reason to pause is left."""
+        with self._pause_lock:
+            return bool(self._pauses)
+
     def start(self) -> None:
         self._thread.start()
 
     def pause(self, timeout: float | None = PAUSE_WAIT_SECONDS, reason: str = "sleep") -> bool:
         """Stop the keep-alives (lighting frames): "sleep" before the system sleeps, "lock" while the
         session is locked (the devices show their own lighting meanwhile). With a timeout, then
-        wait_idle(timeout). Called on the main loop, as resume() is: give it no timeout there."""
-        self._pauses.add(reason)
-        self.paused = True
+        wait_idle(timeout). Safe from any thread; on the main loop give it no timeout, as wait_idle()
+        blocks."""
+        with self._pause_lock:
+            self._pauses.add(reason)
         return True if timeout is None else self.wait_idle(timeout)
 
     def wait_idle(self, timeout: float = PAUSE_WAIT_SECONDS) -> bool:
@@ -516,11 +542,13 @@ class Manager:
         return not busy
 
     def resume(self, reason: str = "sleep") -> None:
-        """End a pause(reason). Once no reason is left, the workers send their lighting again at once."""
-        self._pauses.discard(reason)
-        if self._pauses:
+        """End a pause(reason). Once no reason is left, the workers send their lighting again at once.
+        Safe from any thread."""
+        with self._pause_lock:
+            self._pauses.discard(reason)
+            still = bool(self._pauses)
+        if still:
             return
-        self.paused = False
         for s in self.list():
             if not s.closed:
                 s.submit(lambda: None)  # wakes a worker that sleeps until its next poll (see _keepalive_seconds)

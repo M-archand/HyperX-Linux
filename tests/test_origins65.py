@@ -1,4 +1,5 @@
 """Alloy Origins 65: byte layouts and command sequences, as NGENUITY Legacy sends them."""
+import threading
 import unittest
 import unittest.mock
 
@@ -156,9 +157,24 @@ class Lighting(unittest.TestCase):
         drv.apply("effect", "reactive-fade")
         drv.apply("color", (0, 255, 0))
         drv.handle_input(bytes([0, 0, 0x04, 0, 0, 0, 0, 0]))
+        drv.keepalive()
         press = drv.fx.presses[0]
         period = fx.interval_ms(drv.fx.effect, drv.fx.settings.speed) / 1000
         self.assertEqual(drv.fx.frame(press.t0 + period / 2)[a.led], (0, 255, 0))
+
+    def test_a_key_pressed_while_a_frame_is_drawn_is_not_lost(self):
+        drv, _node = keyboard()
+        drv.apply("effect", "reactive-fade")
+        drv.apply("color", (0, 255, 0))
+
+        class Presses(list):
+            def __iter__(inner):  # the key goes down as the renderer is done with its list, before it replaces it
+                yield from list.__iter__(inner)
+                drv.handle_input(bytes([0, 0, 0x04, 0, 0, 0, 0, 0]))
+        drv.fx.presses = Presses()
+        drv.keepalive()
+        drv.keepalive()
+        self.assertEqual([p.key.id for p in drv.fx.presses], ["a"])
 
     def test_painted_keys_are_the_custom_effect(self):
         drv, node = keyboard()
@@ -234,6 +250,24 @@ class Lighting(unittest.TestCase):
         text = drv.values["macro_record"]
         self.assertEqual(text, "down:lshift, 250ms, down:a, 50ms, up:a, up:lshift")
         self.assertEqual(parse_macro(text)[0].delay_ms, 250)
+
+    def test_recording_ends_while_a_key_arrives(self):
+        drv, _node = keyboard()
+        drv.apply("macro_record", True)
+        stop = threading.Thread(target=drv.apply, args=("macro_record", False), daemon=True)
+
+        class Reports(list):
+            def __len__(inner):  # the worker's turn, between the reader's look at the recording and its append
+                if stop.ident is None:
+                    stop.start()
+                    stop.join(0.2)
+                return list.__len__(inner)
+        drv._recording = Reports()
+        drv.handle_input(bytes([0, 0, 0x04, 0, 0, 0, 0, 0]))
+        stop.join(2)
+        self.assertFalse(stop.is_alive())
+        self.assertIsNone(drv._recording)
+        self.assertEqual(drv.values["macro_record"], "down:a")  # it came before the end: kept
 
     def test_a_still_picture_is_refreshed_not_streamed(self):
         drv, node = keyboard()

@@ -82,6 +82,18 @@ class CountingQueue(queue.Queue):
         return super().get(block, timeout)
 
 
+class HookedSet(set):
+    """Runs `hook` once, when resume() looks whether a reason to pause is left."""
+    hook = None
+
+    def __bool__(self):
+        left = len(self) > 0
+        hook, self.hook = self.hook, None
+        if hook:
+            hook()
+        return left
+
+
 def wait_until(condition, timeout=2.0) -> bool:
     deadline = time.monotonic() + timeout
     while not condition():
@@ -561,6 +573,23 @@ class PauseTests(SessionTestCase):
         self.manager.sessions[s.key] = s
         s.node.closed = True
         self.assertTrue(self.manager.pause(timeout=1.0))
+
+    def test_a_pause_during_resume_is_not_lost(self):
+        m = self.manager
+        m._pauses = pauses = HookedSet()
+        m.pause(timeout=None, reason="sleep")
+        locker = threading.Thread(target=m.pause, kwargs={"timeout": None, "reason": "lock"}, daemon=True)
+
+        def lock_now():  # the session locks just as resume() finds no reason left
+            locker.start()
+            locker.join(0.2)  # until it paused (without the lock), or waits for resume() to be done (with it)
+        pauses.hook = lock_now
+        m.resume("sleep")
+        self.assertIsNone(pauses.hook, "resume() no longer asks the set: this test checks nothing")
+        locker.join(2)
+        self.assertFalse(locker.is_alive())
+        self.assertEqual(set(m._pauses), {"lock"})
+        self.assertTrue(m.paused)
 
 
 class ManagerScanTests(unittest.TestCase):

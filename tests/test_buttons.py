@@ -363,6 +363,23 @@ class MouseButtons(unittest.TestCase):
                                       "paste": {"steps": "ctrl+v", "mode": "hlod"}})
         self.assertEqual(list(m.macros), ["copy"])  # unchanged: the window can't show an unknown mode
 
+    def test_settings_are_replaced_whole_not_changed_in_place(self):
+        """The reader and the actions worker read remap and macros once per event, with no lock, and work
+        on the dict they got: a change must put a new dict there. That already holds; this keeps it so."""
+        m, _virtual, _c, _d = mouse_mapper()
+        m.apply("button_macros", {"copy": {"steps": "ctrl+c", "mode": "once"}})
+        held = m.macros
+        m.apply("button_macros", {"copy": {"steps": "ctrl+c", "mode": "once"},
+                                  "paste": {"steps": "ctrl+v", "mode": "once"}})
+        self.assertEqual(list(held), ["copy"])
+        self.assertIsNot(m.macros, held)
+        m.load_state({"buttons": {"back": "disabled"}})
+        held = m.remap
+        m.apply("buttons", {})
+        self.assertEqual(held, {"back": "disabled"})
+        self.assertEqual(m.remap, {})
+        self.assertIsNot(m.remap, held)
+
     def test_macro_modes(self):
         m, virtual, _c, _d = mouse_mapper()
         m.macros = {"spam": {"steps": "a", "mode": "hold"}, "auto": {"steps": "b", "mode": "toggle"},

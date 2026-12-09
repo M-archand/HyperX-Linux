@@ -18,6 +18,7 @@ report 5); when that node can be opened we wait for it like NGENUITY, otherwise 
 """
 from __future__ import annotations
 
+import collections
 import dataclasses
 import threading
 import time
@@ -304,11 +305,20 @@ class NgenuityKeyboard(Driver):
         self.macros: dict[str, dict] = {}
         self.profile = bytearray(64)  # last profile read from the active slot
         self._usage_led = {}
+        # set by the interface 1 reader (_on_notification), cleared and waited for by the session worker
+        # (_send). The acks carry no number: one that comes after ACK_TIMEOUT counts for the next packet
         self._ack = threading.Event()
         self._acks: Node | None = None
         self._restoring = False
-        self._held: set[int] = set()
+        self._held: set[int] = set()  # the keys down in the last report; the reader thread's only
+        # keys pressed, on their way from the reader thread (handle_input) to the renderer, which only the
+        # session worker touches (keepalive). A deque's append() and popleft() are thread-safe, and it keeps
+        # the last 64, as the renderer does
+        self._pressed: collections.deque = collections.deque(maxlen=64)
+        # the recorded reports, None while not recording. The reader thread appends (handle_input) and the
+        # session worker starts and ends the recording (_record), both under _record_lock, held for that only
         self._recording: list[tuple[float, bytes]] | None = None
+        self._record_lock = threading.Lock()
         self._open_notifications()
 
     def layout_for(self, country: int) -> str:
@@ -610,6 +620,7 @@ class NgenuityKeyboard(Driver):
             self.preview = None
             return
         now = time.monotonic()
+        self._take_presses()
         frame = self._paint(self.fx.frame(now))
         if frame != self._sent or now - self._sent_at >= STILL_FRAME_SECONDS - FRAME_SECONDS / 2:
             self._show(frame)
@@ -629,26 +640,42 @@ class NgenuityKeyboard(Driver):
                 buf[2 + 4 * j:5 + 4 * j] = bytes(frame[p * 16 + j])
             self.node.set_feature(bytes(buf))
 
+    def _take_presses(self) -> None:
+        """Give the renderer the keys pressed since the last frame. On the session worker, as all of fx."""
+        while True:
+            try:
+                key, t = self._pressed.popleft()
+            except IndexError:
+                return
+            self.fx.press(key, t)
+
     def _record(self, start: bool) -> None:
         if start:
-            self._recording = []
+            with self._record_lock:
+                self._recording = []
             self.set_value("macro_record", "")
             return
-        reports, self._recording = self._recording or [], None
-        events = events_from_reports(reports)
+        with self._record_lock:
+            reports, self._recording = self._recording or [], None
+        events = events_from_reports(reports)  # the reader appends to that list no more
         self.set_value("macro_record", format_macro(events) if events else None)
 
     def handle_input(self, report: bytes) -> None:
-        if self._recording is not None and len(report) == 8 and len(self._recording) < MAX_RECORDED:
-            self._recording.append((time.monotonic(), bytes(report)))
+        """Runs on the reader thread: fx (only its effect is looked at), effect and _usage_led are replaced
+        whole by the session worker and read once here; the keys pressed go to that worker through _pressed."""
+        if len(report) == 8:
+            with self._record_lock:
+                if self._recording is not None and len(self._recording) < MAX_RECORDED:
+                    self._recording.append((time.monotonic(), bytes(report)))
         if len(report) != 8 or not (self.fx.effect.reactive and self.effect != "onboard"):
             return  # keystrokes are only looked at for reactive lighting and while recording
         now = time.monotonic()
+        usage_led = self._usage_led
         pressed = {k for k in report[2:8] if k > 3} | {0xE0 + b for b in range(8) if report[0] >> b & 1}
         for usage in pressed - self._held:
-            key = self._usage_led.get(usage)
+            key = usage_led.get(usage)
             if key:
-                self.fx.press(key, now)
+                self._pressed.append((key, now))
         self._held = pressed
 
     def save_lighting(self) -> None:
