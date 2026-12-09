@@ -4,7 +4,7 @@ Control panel for **HyperX headsets, mice, keyboards and microphones on Linux**:
 mute and monitoring (sidetone), equalizer, auto power-off, DPI, polling rate, lighting and more. It
 is an unofficial replacement for NGENUITY, which only exists for Windows.
 
-[Português](README.pt-BR.md) · [Supported devices](SUPPORTED.md) · [Contributing](CONTRIBUTING.md)
+[Supported devices](SUPPORTED.md) · [Contributing](CONTRIBUTING.md)
 
 > Not affiliated with HP or HyperX. "HyperX" and "NGENUITY" are trademarks of HP Inc., used here
 > only to say which hardware this software works with.
@@ -73,7 +73,7 @@ One line, on any distribution with GTK 4 (Ubuntu 24.04+, Debian 13+, Fedora, Arc
 Pop!_OS, Mint 22+, Void, Alpine…):
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/GabrielRoncari/Hyperx-LINUX/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/M-archand/HyperX-Linux/main/install.sh | sh
 ```
 
 That's all: it downloads the app, installs what it needs with your package manager (Python,
@@ -96,8 +96,8 @@ password in the system's dialog and the device shows up a moment later.
 ### From a clone
 
 ```sh
-git clone https://github.com/GabrielRoncari/Hyperx-LINUX.git
-cd Hyperx-LINUX
+git clone https://github.com/M-archand/HyperX-Linux.git
+cd HyperX-Linux
 ./install.sh                 # options: --no-autostart, --no-deps, --uninstall
 ```
 
@@ -123,7 +123,7 @@ Log out and back in afterwards.
 
 ### With Flatpak
 
-Download `hyperx-linux.flatpak` from the [Releases](https://github.com/GabrielRoncari/Hyperx-LINUX/releases)
+Download `hyperx-linux.flatpak` from the [Releases](https://github.com/M-archand/HyperX-Linux/releases)
 page and install it (the GNOME runtime comes from Flathub):
 
 ```sh

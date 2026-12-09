@@ -2,7 +2,7 @@
 # Install HyperX Linux for the current user, dependencies included. POSIX sh (bash, dash, BusyBox).
 #
 #   From a clone:     ./install.sh [options]
-#   Without cloning:  curl -fsSL https://raw.githubusercontent.com/GabrielRoncari/Hyperx-LINUX/main/install.sh | sh
+#   Without cloning:  curl -fsSL https://raw.githubusercontent.com/M-archand/HyperX-Linux/main/install.sh | sh
 #                     (options go after "sh -s --", e.g. "| sh -s -- --no-autostart")
 #
 #   --no-autostart   don't start in the tray at login
@@ -14,7 +14,7 @@
 # Everything runs from main() at the end, so a piped script is read completely before it starts.
 set -eu
 
-REPO="https://github.com/GabrielRoncari/Hyperx-LINUX"
+REPO="https://github.com/M-archand/HyperX-Linux"
 TARBALL="${HYPERX_LINUX_TARBALL:-$REPO/archive/refs/heads/main.tar.gz}"
 APP_ID="io.github.gabrielroncari.HyperXLinux"
 BIN="$HOME/.local/bin/hyperx-linux"

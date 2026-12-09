@@ -23,8 +23,8 @@ classifiers = [
 gui = ["PyGObject>=3.48", "pycairo>=1.20"]
 
 [project.urls]
-Homepage = "https://github.com/GabrielRoncari/Hyperx-LINUX"
-Issues = "https://github.com/GabrielRoncari/Hyperx-LINUX/issues"
+Homepage = "https://github.com/M-archand/HyperX-Linux"
+Issues = "https://github.com/M-archand/HyperX-Linux/issues"
 
 [project.scripts]
 hyperx-linux = "hyperx_linux.__main__:main"

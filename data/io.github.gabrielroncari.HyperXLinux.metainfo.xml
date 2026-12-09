@@ -15,8 +15,8 @@
     <p>Not affiliated with HP or HyperX.</p>
   </description>
   <launchable type="desktop-id">io.github.gabrielroncari.HyperXLinux.desktop</launchable>
-  <url type="homepage">https://github.com/GabrielRoncari/Hyperx-LINUX</url>
-  <url type="bugtracker">https://github.com/GabrielRoncari/Hyperx-LINUX/issues</url>
+  <url type="homepage">https://github.com/M-archand/HyperX-Linux</url>
+  <url type="bugtracker">https://github.com/M-archand/HyperX-Linux/issues</url>
   <content_rating type="oars-1.1"/>
   <requires>
     <display_length compare="ge">360</display_length>
