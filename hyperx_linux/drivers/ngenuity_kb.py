@@ -267,6 +267,7 @@ class NgenuityKeyboard(Driver):
     kind = Kind.KEYBOARD
     interfaces = (0,)
     extra_interfaces = (1,)  # acknowledgements and notifications; optional
+    grants_keystrokes = True  # interface 0 is the boot keyboard
     poll_seconds = 10.0
     # model description, overridden per keyboard
     model: ClassVar[str]

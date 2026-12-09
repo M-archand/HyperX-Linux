@@ -363,8 +363,13 @@ def cmd_diag(a) -> int:
 
 
 def cmd_udev(a) -> int:
-    from .udev import rules
-    print(rules(group=a.group), end="")
+    from .udev import OPT_OUTS, RULES_PATH, installed, left_out, rules
+    kept = frozenset() if a.all else left_out(installed())
+    if kept:
+        print(f"Leaving out {', '.join(o for o in OPT_OUTS if o in kept)}, as {RULES_PATH} does "
+              f"(--all puts it back)", file=sys.stderr)
+    asked = {o for o in OPT_OUTS if getattr(a, "no_" + o.replace("-", "_"))}
+    print(rules(group=a.group, leave_out=kept | asked), end="")
     return 0
 
 
@@ -401,6 +406,13 @@ def main(argv: list[str]) -> int:
     p.set_defaults(fn=cmd_diag)
     p = sub.add_parser("udev-rules", help="print udev rules for every supported device")
     p.add_argument("--group", help="also grant access to this group (systems without systemd-logind)")
+    p.add_argument("--no-uinput", action="store_true",
+                   help="leave out /dev/uinput (button actions that type keys, passing remapped devices on)")
+    p.add_argument("--no-keyboard-interface", action="store_true",
+                   help="leave out the keyboards whose lighting goes through the node that also carries "
+                        "their key presses (Alloy Origins, Origins 60/65, Elite 2)")
+    p.add_argument("--all", action="store_true",
+                   help="grant everything again, even what the installed rules leave out")
     p.set_defaults(fn=cmd_udev)
     p = sub.add_parser("devices", help="table of supported models")
     p.add_argument("--markdown", action="store_true")

@@ -36,6 +36,9 @@ class Driver:
     # mice: the app may take the mouse's input node to give its buttons other actions (buttons.MOUSE),
     # all on the computer; the udev rules then grant its input nodes too
     host_buttons: ClassVar[bool] = False
+    # its granted hidraw node also carries the key presses (a keyboard's boot interface): udev-rules
+    # --no-keyboard-interface leaves its rules out
+    grants_keystrokes: ClassVar[bool] = False
     art: ClassVar[DeviceArt | None] = None  # the device on its page, with its buttons labelled (mice)
 
     def __init__(self, node: Node, notify: Callable[[str, object], None]):

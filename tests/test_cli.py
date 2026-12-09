@@ -16,6 +16,22 @@ def control(cid):
     return next(c for c in Cloud3SWireless.controls if c.id == cid)
 
 
+def rule_lines(text):
+    return [line for line in text.splitlines() if line and not line.startswith("#")]
+
+
+def without(text, *needles):
+    """The rules file with the rule lines holding any of these deleted, as a person would by hand."""
+    return "".join(line for line in text.splitlines(keepends=True)
+                   if line.startswith("#") or not any(n in line for n in needles))
+
+
+def keyboard_ids():
+    from hyperx_linux.drivers import DRIVERS
+    return [f'ATTRS{{idVendor}}=="{vid:04x}", ATTRS{{idProduct}}=="{pid:04x}"'
+            for d in DRIVERS if d.grants_keystrokes for vid, pid, _v in d.ids]
+
+
 class Values(unittest.TestCase):
     def test_toggle(self):
         self.assertIs(parse(control("sidetone"), ["on"]), True)
@@ -144,13 +160,104 @@ class Udev(unittest.TestCase):
         import tempfile
         if not shutil.which("udevadm"):
             self.skipTest("no udevadm")
-        with tempfile.NamedTemporaryFile("w", suffix=".rules") as f:
-            f.write(rules())
-            f.flush()
-            r = subprocess.run(["udevadm", "verify", "--no-style", f.name], capture_output=True, text=True)
-        if "verify" in r.stderr and "nknown" in r.stderr:
-            self.skipTest("udevadm without verify (systemd < 254)")
-        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        for text in (rules(), rules(leave_out={"uinput", "keyboard-interface"})):
+            with tempfile.NamedTemporaryFile("w", suffix=".rules") as f:
+                f.write(text)
+                f.flush()
+                r = subprocess.run(["udevadm", "verify", "--no-style", f.name], capture_output=True, text=True)
+            if "verify" in r.stderr and "nknown" in r.stderr:
+                self.skipTest("udevadm without verify (systemd < 254)")
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_grants_can_be_left_out(self):
+        from hyperx_linux.drivers import DRIVERS
+        full = rules()
+        self.assertIn('\nKERNEL=="uinput"', full)
+        self.assertNotIn('\nKERNEL=="uinput"', rules(leave_out={"uinput"}))
+        keyboards = keyboard_ids()
+        self.assertEqual(len({d for d in DRIVERS if d.grants_keystrokes}), 4)  # Origins, 60, 65, Elite 2
+        no_keyboards = rules(leave_out={"keyboard-interface"})
+        gone = set(rule_lines(full)) - set(rule_lines(no_keyboards))
+        self.assertTrue(gone)
+        self.assertTrue(all(any(k in line for k in keyboards) for line in gone), "only those keyboards' rules")
+        self.assertFalse([line for line in rule_lines(no_keyboards) if any(k in line for k in keyboards)])
+        self.assertIn('\nKERNEL=="uinput"', no_keyboards)
+        with self.assertRaises(ValueError):
+            rules(leave_out={"mice"})
+
+    def test_what_was_left_out_is_found_again(self):
+        from hyperx_linux.udev import left_out
+        for group in (None, "hyperx"):
+            for leave in (set(), {"uinput"}, {"keyboard-interface"}, {"uinput", "keyboard-interface"}):
+                self.assertEqual(left_out(rules(group, leave)), leave)
+        self.assertEqual(left_out(None), frozenset())
+
+    def test_lines_deleted_by_hand_count_as_left_out(self):
+        from hyperx_linux.udev import left_out
+        self.assertEqual(left_out(without(rules(), 'KERNEL=="uinput"')), {"uinput"})  # as the README said
+        self.assertEqual(left_out(without(rules(), *keyboard_ids())), {"keyboard-interface"})
+        one_keyboard = without(rules(), keyboard_ids()[0])
+        self.assertEqual(left_out(one_keyboard), frozenset(), "only all four keyboards count")
+
+    def test_files_from_before_the_input_section_keep_nothing_out(self):
+        from hyperx_linux.udev import left_out
+        full = rules()
+        old = full[:full.index("GOTO=\"hyperx_linux_end\"\n\n# The input devices")] + 'LABEL="hyperx_linux_end"\n'
+        old = without(old, 'KERNEL=="uinput"', 'GOTO="hyperx_linux_input"')
+        self.assertNotIn("hyperx_linux_input", old)
+        self.assertEqual(left_out(old), frozenset())
+
+    def test_outdated_keeps_what_was_left_out(self):
+        from hyperx_linux import udev
+        cases = [
+            (None, False),  # not installed: the permission page handles that
+            (rules(), False),
+            (without(rules(), 'KERNEL=="uinput"'), False),  # deleted by hand: no nagging
+            (without(rules(), *keyboard_ids()), False),
+            (rules(leave_out={"uinput"}), False),
+            (rules().replace("# HyperX Cloud III S Wireless", "# my headset"), False),  # comments don't count
+            (without(rules(), 'ATTRS{idProduct}=="0c9d"'), True),  # a device missing: update it
+            (without(rules(), keyboard_ids()[0]), True),
+        ]
+        for text, expected in cases:
+            with self.subTest(text=(text or "")[-200:]), mock.patch.object(udev, "installed", lambda t=text: t):
+                self.assertIs(udev.outdated(None), expected)
+        with mock.patch.object(udev, "installed", lambda: without(rules(), 'KERNEL=="uinput"')):
+            self.assertEqual(udev.rules_for_update(None), rules(leave_out={"uinput"}))
+
+    def test_installed_rules_from_the_flatpak(self):
+        import subprocess
+        from hyperx_linux import udev
+        done = subprocess.CompletedProcess([], 0, stdout="rules\n")
+        with mock.patch.object(udev, "RULES_PATH", "/nonexistent/70-hyperx-linux.rules"), \
+                mock.patch.object(udev.subprocess, "run", return_value=done) as run:
+            with mock.patch.dict("os.environ", {"FLATPAK_ID": "x"}):
+                self.assertEqual(udev.installed(), "rules\n")
+                run.assert_called_once_with(["flatpak-spawn", "--host", "cat", udev.RULES_PATH],
+                                            capture_output=True, text=True, timeout=5)
+                run.return_value = subprocess.CompletedProcess([], 1, stdout="")
+                self.assertIsNone(udev.installed())
+            run.reset_mock()
+            with mock.patch.dict("os.environ", clear=True):
+                self.assertIsNone(udev.installed())
+            run.assert_not_called()
+
+    def test_udev_rules_command_keeps_what_was_left_out(self):
+        from hyperx_linux import udev
+
+        def run(installed, *args):
+            with mock.patch.object(udev, "installed", lambda: installed), \
+                    redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
+                self.assertEqual(cli.main(["udev-rules", *args]), 0)
+            return out.getvalue(), err.getvalue()
+        hand_edited = without(rules(), 'KERNEL=="uinput"')
+        out, err = run(hand_edited)
+        self.assertEqual(out, rules(leave_out={"uinput"}))
+        self.assertIn("Leaving out uinput", err)
+        self.assertEqual(run(hand_edited, "--all"), (rules(), ""))
+        self.assertEqual(run(hand_edited, "--no-keyboard-interface")[0],
+                         rules(leave_out={"uinput", "keyboard-interface"}))
+        self.assertEqual(run(None, "--no-uinput", "--group", "hyperx"), (rules("hyperx", {"uinput"}), ""))
 
     def test_root_script_follows_the_system(self):
         from hyperx_linux import udev

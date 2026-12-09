@@ -193,9 +193,10 @@ Bootloader ids from NGENUITY's own device table are never opened and never grant
 **Headset buttons.** To give a headset button another action, the app reads that headset's own
 input device (only its media keys) and takes it while a button is remapped, and it uses `uinput` to
 pass the other buttons on and type the chosen keys. The udev rules grant both; `uinput` lets programs
-of the logged-in user create virtual keyboards, the same rule Steam installs. Delete the
-`uinput` line from `/etc/udev/rules.d/70-hyperx-linux.rules` if you don't want it (button actions
-that type keys and the pass-through of volume stop working; commands and toggles keep working).
+of the logged-in user create virtual keyboards, the same rule Steam installs. If you don't want it,
+delete the `uinput` line from `/etc/udev/rules.d/70-hyperx-linux.rules`, or install the rules with
+`hyperx-linux udev-rules --no-uinput` (button actions that type keys and the pass-through of volume
+stop working; commands and toggles keep working).
 The D-series mice work the same way: while one of their buttons is remapped the app takes the mouse's
 own input device and passes its motion, wheel and other buttons on through `uinput`. Without `uinput`
 the app doesn't take the mouse, so a remapped button does its own function too.
@@ -203,8 +204,13 @@ the app doesn't take the mouse, so a remapped button does its own function too.
 **Security note for some keyboards.** On Linux, the Alloy Origins, Alloy Elite 2 and Alloy Origins
 60/65 accept lighting commands only through the hidraw node of their **keyboard interface**. Granting
 access to it (the udev rules do) also lets programs running as your user read raw key presses from
-that keyboard. OpenRGB has the same trade-off. If you don't want it, delete those lines from
-`/etc/udev/rules.d/70-hyperx-linux.rules`.
+that keyboard. OpenRGB has the same trade-off. If you don't want it, delete the lines of all four
+keyboards from `/etc/udev/rules.d/70-hyperx-linux.rules`, or install the rules with
+`hyperx-linux udev-rules --no-keyboard-interface` (the app then can't reach those keyboards).
+
+To install the rules from `udev-rules`, pipe them to `sudo tee` as in [With Flatpak](#with-flatpak).
+Updates keep out what you left out: the app's *Update* button, `install.sh` and `udev-rules` all
+leave it out again. `udev-rules --all` grants everything again.
 
 ## What it can't do
 

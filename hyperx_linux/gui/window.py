@@ -15,7 +15,7 @@ from .. import controls as C  # noqa: E402
 from ..buttons import NO_INPUT_PERMISSION  # noqa: E402
 from ..catalog import DETECTION_ONLY  # noqa: E402
 from ..drivers import display_name  # noqa: E402
-from ..udev import install_command, outdated, root_script, rules, system_group  # noqa: E402
+from ..udev import install_command, outdated, root_script, rules_for_update, system_group  # noqa: E402
 from .autostart import IN_FLATPAK  # noqa: E402
 from ..i18n import _  # noqa: E402
 from .home import HomePage  # noqa: E402
@@ -281,7 +281,8 @@ class Window(Adw.ApplicationWindow):
     @staticmethod
     def _install_rules(done) -> bool:
         """Install the udev rules as root through polkit; done(ok, cancelled, error text) when finished.
-        The manager picks the devices up on its next scan."""
+        What the installed rules leave out on request stays out. The manager picks the devices up on its
+        next scan."""
         group = system_group()
         try:
             proc = Gio.Subprocess.new(["pkexec", "/bin/sh", "-c", root_script(), "sh", GLib.get_user_name()],
@@ -298,7 +299,7 @@ class Window(Adw.ApplicationWindow):
             # pkexec: 126 = authentication dialog dismissed, 127 = not authorized
             done(p.get_successful(), p.get_exit_status() in (126, 127), err.strip())
 
-        proc.communicate_utf8_async(rules(group), None, finished)
+        proc.communicate_utf8_async(rules_for_update(group), None, finished)
         return True
 
     def _grant_access(self, button: Gtk.Button, status: Gtk.Label) -> None:
