@@ -519,6 +519,48 @@ class HeldSettings(unittest.TestCase):
         self.assertIn("brightness", self.held(AlloyOrigins60))  # software brightness on this one
 
 
+class ValuesFromTwoThreads(unittest.TestCase):
+    """The worker and the reader thread change one value: what the app is told last is what the driver holds."""
+
+    def race(self, wireless, change, key, first, second):
+        from hyperx_linux.drivers.base import Driver
+
+        class Device(Driver):
+            pass
+        Device.wireless = wireless
+        told, started, stuck = [], [], []
+
+        def notify(k, v):
+            if not started:  # the other thread changes it again while the app is being told the first change
+                started.append(True)
+                other = threading.Thread(target=change, args=(drv, second), daemon=True)
+                other.start()
+                other.join(1)
+                stuck.append(other.is_alive())
+            told.append((k, v))
+        drv = Device(FakeNode(lambda pkt: None), notify)
+        change(drv, first)
+        self.assertEqual(stuck, [False], "the other thread waited: a lock is held while the app is told")
+        self.assertEqual(told[-1], (key, second))
+        return drv
+
+    def test_set_value(self):
+        drv = self.race(False, lambda d, v: d.set_value("dpi", v), "dpi", 800, 1600)
+        self.assertEqual(drv.values["dpi"], 1600)
+
+    def test_set_online(self):
+        drv = self.race(True, lambda d, v: d.set_online(v), "online", True, False)
+        self.assertIs(drv.online, False)
+
+    def test_one_thread_tells_once(self):
+        rec = Recorder()
+        drv = Dart(FakeNode(lambda pkt: None), rec)
+        drv.set_value("dpi", 800)
+        drv.set_value("dpi", 800)
+        drv.set_value("dpi", None)
+        self.assertEqual(rec.events, [("dpi", 800), ("dpi", None)])
+
+
 def hid_node(vid, pid, name, path="/dev/hidraw3", usb_path="1-2"):
     from hyperx_linux.hid import NodeInfo, parse_descriptor
     return NodeInfo(path, vid, pid, 3, name, 0, usb_path, 0x0100, parse_descriptor(b""), b"")
