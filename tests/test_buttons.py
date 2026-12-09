@@ -384,5 +384,67 @@ class MouseButtons(unittest.TestCase):
                 os.close(writer)
 
 
+
+class ReaderEnds(unittest.TestCase):
+    """However the reader thread ends, short of stop(), the mouse goes back to the desktop."""
+
+    def run_reader(self, m, data, close_writer=False):
+        r, w = os.pipe()
+        self.addCleanup(os.close, r)
+        m._fd = r
+        os.write(w, data)
+        if close_writer:
+            os.close(w)
+        else:
+            self.addCleanup(os.close, w)
+        closed = []
+        m._virtual.close = lambda: closed.append(True)
+        with mock.patch.object(B.fcntl, "ioctl") as ioctl:
+            m._thread = threading.Thread(target=m._read, daemon=True)
+            m._thread.start()
+            m._thread.join(timeout=2)
+        self.assertFalse(m._thread.is_alive())
+        return ioctl, closed
+
+    def test_a_crash_lets_go_of_the_mouse(self):
+        m, _virtual, _c, _d = mouse_mapper()
+        errors = []
+        m._notify = lambda k, v: errors.append(v) if k == "error" else None
+        m.on_events = mock.Mock(side_effect=KeyError("bug"))
+        with self.assertLogs(B.log, "ERROR"):
+            ioctl, closed = self.run_reader(m, ev(uinput.EV_REL, uinput.REL_X, 5) + SYN)
+        ioctl.assert_called_once_with(m._fd, B.EVIOCGRAB, 0)
+        self.assertFalse(m._grabbed)
+        self.assertEqual(closed, [True])  # the kernel releases what the virtual device held
+        self.assertIsNone(m._virtual)
+        self.assertTrue(m._abort.is_set())  # repeating macros end
+        self.assertEqual(len(errors), 1)
+        self.assertIn("bug", errors[0])
+
+    def test_unplugging_lets_go_quietly(self):
+        m, _virtual, _c, _d = mouse_mapper()
+        errors = []
+        m._notify = lambda k, v: errors.append(v) if k == "error" else None
+        ioctl, closed = self.run_reader(m, b"", close_writer=True)
+        ioctl.assert_called_once_with(m._fd, B.EVIOCGRAB, 0)
+        self.assertFalse(m._grabbed)
+        self.assertEqual(closed, [True])
+        self.assertEqual(errors, [])
+
+    def test_stop_lets_go_itself(self):
+        m, _virtual, _c, _d = mouse_mapper()
+        m._give_back = mock.Mock()
+        r, w = os.pipe()
+        self.addCleanup(os.close, w)
+        m._fd = r  # stop() closes it
+        m._thread = threading.Thread(target=m._read, daemon=True)
+        m._thread.start()
+        with mock.patch.object(B.fcntl, "ioctl") as ioctl:
+            m.stop()
+        m._give_back.assert_not_called()
+        ioctl.assert_called_once_with(r, B.EVIOCGRAB, 0)
+        self.assertIsNone(m._fd)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import fcntl
 import glob
+import logging
 import os
 import queue
 import select
@@ -33,6 +34,8 @@ from typing import Callable
 
 from . import audio, keymap, uinput
 from . import controls as C
+
+log = logging.getLogger(__name__)
 
 EVIOCGRAB = 0x40044590
 KEY_BYTES = 96  # (KEY_MAX + 1) / 8
@@ -335,10 +338,7 @@ class ButtonMapper:
             self._thread.join(timeout=2)
         os.read(self._stop_r, 64)
         if self._grabbed:
-            try:
-                fcntl.ioctl(self._fd, EVIOCGRAB, 0)
-            except OSError:
-                pass
+            self._ungrab()
         os.close(self._fd)
         self._fd, self._grabbed, self._thread = None, False, None
         if self._virtual:
@@ -358,19 +358,34 @@ class ButtonMapper:
         os.close(self._stop_w)
 
     def _read(self) -> None:
+        """The reader thread. If it ends for any reason but stop(), it gives the device back to the desktop:
+        a grab with no one passing the input on leaves the mouse, or the volume keys, dead."""
+        stopped = False
+        try:
+            stopped = self._read_events()
+        except Exception as e:
+            log.exception("%s: the button reader failed", self.event_path)
+            self._notify("error", f"the buttons' own function happens too again and remaps stop: "
+                                  f"the button reader failed ({e})")
+        finally:
+            if not stopped:
+                self._give_back()
+
+    def _read_events(self) -> bool:
+        """Read and handle the events until stop() (True) or the device goes (False)."""
         size = uinput.EVENT.size
         while True:
             ready, _w, _x = select.select([self._fd, self._stop_r], [], [])
             if self._stop_r in ready:
-                return
+                return True
             try:
                 data = os.read(self._fd, size * 64)
             except BlockingIOError:
                 continue
             except OSError:
-                return  # unplugged
+                return False  # unplugged
             if not data:
-                return
+                return False
             if self.profile.raw:
                 self.on_events(data)
                 continue
@@ -430,13 +445,26 @@ class ButtonMapper:
         out = [uinput.EVENT.pack(0, 0, EV_KEY, code, 0) for code in up]
         return out + [uinput.EVENT.pack(0, 0, uinput.EV_SYN, uinput.SYN_REPORT, 0)] if out else []
 
-    def _let_go(self, error: OSError) -> None:
-        """Passing the events on failed: give the device back to the desktop rather than leave it dead."""
+    def _ungrab(self) -> None:
         try:
             fcntl.ioctl(self._fd, EVIOCGRAB, 0)
         except OSError:
             pass
         self._grabbed = False
+
+    def _give_back(self) -> None:
+        """The reader ended without stop(): let go of the grab, end the repeating macros (no release will
+        come to end a hold) and destroy the virtual device, so the kernel releases what it held pressed."""
+        if self._grabbed:
+            self._ungrab()
+        self._end_repeats(abort=True)
+        if self._virtual:
+            self._virtual.close()
+            self._virtual = None
+
+    def _let_go(self, error: OSError) -> None:
+        """Passing the events on failed: give the device back to the desktop rather than leave it dead."""
+        self._ungrab()
         self._notify("error", f"the buttons' own function happens too again: passing the input on failed ({error})")
 
     def _take(self, code: int, value: int) -> bool:
