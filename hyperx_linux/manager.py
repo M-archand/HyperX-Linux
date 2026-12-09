@@ -21,6 +21,7 @@ from .lock import APP, Busy, DeviceLock
 log = logging.getLogger(__name__)
 
 SCAN_SECONDS = 2.0
+STOP_SCAN_SECONDS = 5.0  # quitting waits this long for a scan in progress (a device being opened)
 KEEPALIVE_RETRY_MAX = 2.0  # seconds between keep-alives while the device keeps refusing them
 PAUSE_WAIT_SECONDS = 3.0  # how long pause() waits for the workers; logind's delay inhibitors get 5 s
 EXPECTED_ERRORS = (HidError, OSError, ValueError, KeyError, IndexError)  # the device or a value said no; else a bug
@@ -153,6 +154,10 @@ class Session(Device):
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, name=f"session-{info.path}", daemon=True)
         self._audio_restored = False
+        # engine work that may start processes (PipeWire graphs) and _stop_audio(): one at a time, so a
+        # graph started while the session stops is stopped too, and none starts after
+        self._engine_lock = threading.RLock()
+        self._engines_stopped = False
         self._online_seen: bool | None = None
         super().__init__(info, driver_cls, self._on_driver_change, self._device_action)
         self.node.on_close = self._on_close
@@ -259,8 +264,9 @@ class Session(Device):
             self._reapply()
         if not self._audio_restored:  # the dongle's audio and buttons work with the headset off too
             self._audio_restored = True
+            saved = self.manager.config.device(self.driver_id)
             for engine in self._engines:
-                self._safe(lambda e=engine: e.restore(self.manager.config.device(self.driver_id)))
+                self._safe(lambda e=engine: self._engine_job(lambda: e.restore(saved)))
 
     def _reapply(self) -> None:
         """Controls the device can't report (e.g. EQ) are restored from the config."""
@@ -282,12 +288,24 @@ class Session(Device):
         self._stop_audio()
         self.manager._remove(self)
 
+    def _engine_job(self, fn: Callable[[], None]) -> None:
+        """Run engine work, unless the engines are stopped: what it would start would outlive the session."""
+        with self._engine_lock:
+            if not self._engines_stopped:
+                fn()
+
     def _stop_audio(self) -> None:
-        for close in self._engine_closers():
-            try:
-                close()
-            except (OSError, ValueError):
-                pass
+        """Stop the engines for good. Waits for engine work in progress (_engine_job), whose processes
+        it then stops too."""
+        with self._engine_lock:
+            if self._engines_stopped:
+                return
+            self._engines_stopped = True
+            for close in self._engine_closers():
+                try:
+                    close()
+                except (OSError, ValueError):
+                    pass
 
     def _device_action(self, name: str) -> None:
         """A headset button set to toggle something."""
@@ -307,7 +325,7 @@ class Session(Device):
         if engine:
             if self.control(control_id).persist:
                 self.manager.config.set_device_value(self.driver_id, control_id, value)
-            self.submit(lambda: engine.apply(control_id, value, live))
+            self.submit(lambda: self._engine_job(lambda: engine.apply(control_id, value, live)))
             return
         if not self.writable:
             self.manager._emit(self, "error", "experimental driver: enable experimental drivers to change settings")
@@ -387,6 +405,8 @@ class Manager:
 
     def stop(self) -> None:
         self._stop.set()
+        if self._thread.is_alive() and self._thread is not threading.current_thread():
+            self._thread.join(STOP_SCAN_SECONDS)  # a scan in progress adds no session now (scan_once)
         with self._lock:
             sessions = list(self.sessions.values())
         for s in sessions:
@@ -397,6 +417,8 @@ class Manager:
         found, unsupported = discover()
         changed = False
         for key, (info, driver_cls) in found.items():
+            if self._stop.is_set():
+                return  # quitting: open nothing more
             with self._lock:
                 if key in self.sessions:
                     continue
@@ -416,12 +438,19 @@ class Manager:
                     changed = True
                 continue
             with self._lock:
-                self._errors.pop(key, None)
-                self._failed.pop(key, None)
-                self.sessions[key] = session
+                # checked and started under the lock stop() takes for its list of sessions: a session
+                # is either on that list, or never runs (its worker would start PipeWire graphs)
+                stopping = self._stop.is_set()
+                if not stopping:
+                    self._errors.pop(key, None)
+                    self._failed.pop(key, None)
+                    self.sessions[key] = session
+                    session.start()
+            if stopping:
+                session.stop()
+                return
             log.info("connected %s (%s, %s) with %s [%s]", session.name, info.usb_id, info.path,
                      session.driver_id, session.support.value)
-            session.start()
             changed = True
         with self._lock:
             gone = [k for k in self._errors if k not in found]

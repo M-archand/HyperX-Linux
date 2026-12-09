@@ -173,6 +173,51 @@ class HeadsetDriver(StreamingDriver):
         HeadsetDriver.closed += 1
 
 
+class EngineStopTests(SessionTestCase):
+    """Engine work that starts processes and _stop_audio() take turns: nothing outlives the session."""
+
+    def session_with_engine(self):
+        with mock.patch.object(manager.audio, "available", lambda: False), \
+                mock.patch.object(manager.buttons.ButtonMapper, "for_node", return_value=None):
+            session = self.session(HeadsetDriver)
+        calls = []
+        session.audio = types.SimpleNamespace(controls=(manager.audio.SPATIAL,), stop=lambda: calls.append("stop"),
+                                              restore=lambda saved: calls.append("restore"),
+                                              apply=lambda cid, value, live: calls.append("apply"),
+                                              handles=lambda cid: cid == "spatial")
+        return session, calls
+
+    def test_stopping_waits_for_a_restore_in_progress_and_stops_what_it_started(self):
+        session, calls = self.session_with_engine()
+        restoring, release = threading.Event(), threading.Event()
+
+        def slow_restore(saved):
+            restoring.set()
+            release.wait(2)
+            calls.append("restore")
+        session.audio.restore = slow_restore
+        worker = threading.Thread(target=session._connect, daemon=True)
+        worker.start()
+        self.assertTrue(restoring.wait(2))
+        stopping = threading.Thread(target=session._stop_audio, daemon=True)
+        stopping.start()
+        time.sleep(0.1)
+        self.assertTrue(stopping.is_alive(), "waits for the restore")
+        release.set()
+        worker.join(2)
+        stopping.join(2)
+        self.assertEqual(calls, ["restore", "stop"])
+
+    def test_no_engine_work_after_stopping(self):
+        session, calls = self.session_with_engine()
+        session._stop_audio()
+        session._connect()  # a worker that only now gets to connect
+        session.set("spatial", True)
+        session._jobs.get_nowait()()  # the queued apply job, as the worker would run it
+        session._stop_audio()  # again (unplug after quit): once is enough
+        self.assertEqual(calls, ["stop"])
+
+
 class SessionStartFailureTests(SessionTestCase):
     def make(self, driver_cls):
         nodes = []
@@ -428,6 +473,47 @@ class ManagerScanTests(unittest.TestCase):
         self.assertEqual(events, [("scan_error", "RuntimeError: boom"), ("scan_error", None)])
         self.assertEqual(m.errors, {})  # not shown as a device without permission
         self.assertIsNone(m.scan_error)
+
+    def test_a_session_opened_while_quitting_never_runs(self):
+        # its worker would restore the audio engine: PipeWire graphs that outlive the app
+        m = self.manager()
+        node = types.SimpleNamespace(path="/dev/hidraw5", usb_path="1-1", usb_id="0951:0001", vid=0x0951, pid=1)
+        opening, release, calls = threading.Event(), threading.Event(), []
+
+        def session(mgr, info, driver_cls):
+            opening.set()
+            release.wait(2)
+            return types.SimpleNamespace(name="Late", driver_id="StreamingDriver", support=Support.VERIFIED,
+                                         start=lambda: calls.append("start"), stop=lambda: calls.append("stop"))
+        with mock.patch.object(manager, "enumerate_nodes", lambda: [node]), \
+                mock.patch.object(manager, "find_driver", lambda n: StreamingDriver), \
+                mock.patch.object(manager, "Session", session):
+            scan = threading.Thread(target=m.scan_once, daemon=True)
+            scan.start()
+            self.assertTrue(opening.wait(2))
+            m.stop()  # the scan thread isn't m's own here: nothing to join
+            release.set()
+            scan.join(2)
+        self.assertEqual(calls, ["stop"])
+        self.assertEqual(m.sessions, {})
+
+    def test_stop_waits_for_the_scan_in_progress(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        m = manager.Manager(Config(os.path.join(tmp.name, "config.json")),
+                            DeviceLock(APP, [os.path.join(tmp.name, "devices.lock")]))
+        scanning, done = threading.Event(), []
+
+        def scan_once():
+            scanning.set()
+            time.sleep(0.3)
+            done.append(True)
+        with mock.patch.object(m, "scan_once", scan_once), mock.patch.object(m, "_publish", lambda: None):
+            m.start()
+            self.assertTrue(scanning.wait(2))
+            m.stop()
+            self.assertEqual(done, [True], "returned before the scan ended")
+            self.assertFalse(m._thread.is_alive())
 
     def test_waits_while_a_command_has_the_devices(self):
         tmp = tempfile.TemporaryDirectory()
