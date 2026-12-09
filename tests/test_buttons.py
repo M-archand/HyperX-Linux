@@ -521,7 +521,7 @@ class SwitchInterval(unittest.TestCase):
 
 
 class StopRaces(unittest.TestCase):
-    """stop() runs on the session worker, the GTK thread and the hidraw reader: one of them lets go."""
+    """stop() runs on the session worker, the quit thread and the hidraw reader: one of them lets go."""
 
     def grabbed_mouse(self):
         m, virtual, _c, _d = mouse_mapper()

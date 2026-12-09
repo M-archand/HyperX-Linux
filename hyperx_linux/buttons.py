@@ -212,8 +212,8 @@ class ButtonMapper:
         self._dropped = False  # raw: the kernel dropped events, skip to the end of the frame
         self._quick = False  # raw: this mapper has the thread switch interval lowered (_quick_switch)
         self._closed = False
-        # one at a time: _update() (the session worker), stop() and close() (that worker, the GTK thread on
-        # quit, the hidraw reader on unplug) and the reader's _give_back(); reentrant, as close() stops
+        # one at a time: _update() (the session worker), stop() and close() (that worker, the quit thread,
+        # the hidraw reader on unplug) and the reader's _give_back(); reentrant, as close() stops
         self._lock = threading.RLock()
         self._worker = threading.Thread(target=self._run_jobs, name="button-actions", daemon=True)
         self._worker.start()

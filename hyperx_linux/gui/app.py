@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import os
 import sys
+import threading
 import time
 
 import gi
@@ -24,6 +25,9 @@ from .trayicon import battery_pixmaps  # noqa: E402
 from .window import APP_NAME, Window  # noqa: E402
 
 USER_ECHO_S = 2.0  # changes made from the UI don't raise notifications
+# quitting ends the app after this even if stopping the devices hasn't finished (a stuck PipeWire call):
+# a hidden app that never ends would hold the devices, and the next start would wait for it
+QUIT_LIMIT_SECONDS = 20
 
 class App(Adw.Application):
     def __init__(self):
@@ -41,6 +45,9 @@ class App(Adw.Application):
         self._sleep_bus: Gio.DBusConnection | None = None
         self._sleep_fd: int | None = None  # logind delay inhibitor, see _watch_sleep
         self._sleep_warned = False
+        self._sleep_cycle = 0  # counts PrepareForSleep(true); _sleep_ready() acts for the latest only
+        self._sleeping = False
+        self._quitting = False
         self.add_main_option("background", ord("b"), GLib.OptionFlags.NONE, GLib.OptionArg.NONE,
                              _("Show in tray only"), None)
 
@@ -71,7 +78,8 @@ class App(Adw.Application):
         """Pause lighting streams before suspend: some keyboards stop waking the PC otherwise. A delay
         inhibitor makes logind wait for that (up to its InhibitDelayMaxSec, 5 s by default) instead of
         suspending while a frame is on its way; it is let go once the workers are idle, and taken
-        again on resume. The handler runs on the main loop, so a resume never overtakes a pause."""
+        again on resume. The frames stop on the main loop, so a resume never overtakes a pause; the
+        wait for a frame in progress (up to PAUSE_WAIT_SECONDS) runs on a thread."""
         try:
             bus = Gio.bus_get_sync(Gio.BusType.SYSTEM)
         except GLib.Error:
@@ -81,9 +89,13 @@ class App(Adw.Application):
 
         def on_signal(_conn, _sender, _path, _iface, _signal, params):
             if params.unpack()[0]:
-                self.manager.pause()
-                self._release_sleep()
+                self.manager.pause(timeout=None)
+                self._sleeping = True
+                self._sleep_cycle += 1
+                threading.Thread(target=self._wait_for_frames, args=(self._sleep_cycle,), name="sleep-wait",
+                                 daemon=True).start()
             else:
+                self._sleeping = False
                 self.manager.resume()
                 self._inhibit_sleep()
         bus.signal_subscribe("org.freedesktop.login1", "org.freedesktop.login1.Manager", "PrepareForSleep",
@@ -123,6 +135,17 @@ class App(Adw.Application):
         else:
             self.manager.resume("lock")
 
+    def _wait_for_frames(self, cycle: int) -> None:
+        """Off the main loop: wait for the lighting frames in progress, then let the system sleep."""
+        self.manager.wait_idle()
+        GLib.idle_add(self._sleep_ready, cycle)
+
+    def _sleep_ready(self, cycle: int) -> bool:
+        # resumed meanwhile (no inhibitor, so logind didn't wait): the one still held is for the next sleep
+        if self._sleeping and cycle == self._sleep_cycle:
+            self._release_sleep()
+        return False
+
     def _inhibit_sleep(self) -> None:
         if self._sleep_fd is not None or self._sleep_bus is None:
             return
@@ -150,6 +173,8 @@ class App(Adw.Application):
         return 0
 
     def show_window(self):
+        if self._quitting:  # the tray icon stays until the app ends
+            return False
         if self.window is None:
             self.window = Window(self)
             self.window.connect("close-request", self._on_close_request)
@@ -185,8 +210,31 @@ class App(Adw.Application):
                      _("Running in the background. Open HyperX Linux from the app menu to show the window."))
 
     def _quit(self):
-        self.manager.stop()
+        """Hide at once, then stop the devices on a thread (PipeWire graphs, button readers, a scan in
+        progress: seconds) and end once that is done, or after QUIT_LIMIT_SECONDS."""
+        if self._quitting:
+            return
+        self._quitting = True
+        if self.window:
+            self.window.set_visible(False)
+        threading.Thread(target=self._stop_devices, name="quit", daemon=True).start()
+        GLib.timeout_add_seconds(QUIT_LIMIT_SECONDS, self._quit_anyway)
+
+    def _stop_devices(self) -> None:
+        try:
+            self.manager.stop()
+        except Exception:  # still end the app
+            applog.log.exception("stopping the devices failed")
+        GLib.idle_add(self._end)
+
+    def _end(self) -> bool:
         self.quit()
+        return False
+
+    def _quit_anyway(self) -> bool:
+        applog.log.warning("stopping the devices takes over %d s: quitting anyway", QUIT_LIMIT_SECONDS)
+        self.quit()
+        return False
 
     # ---------------------------------------------------------------- actions
     def set_control(self, session: Session, control_id: str, value, live: bool) -> None:

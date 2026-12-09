@@ -447,13 +447,15 @@ class Manager:
 
     def pause(self, timeout: float | None = PAUSE_WAIT_SECONDS, reason: str = "sleep") -> bool:
         """Stop the keep-alives (lighting frames): "sleep" before the system sleeps, "lock" while the
-        session is locked (the devices show their own lighting meanwhile). With a timeout, returns once
-        no worker is in the middle of one, or False after it (a long job, e.g. saving lighting, holds
-        one). Called on the main loop, as resume() is."""
+        session is locked (the devices show their own lighting meanwhile). With a timeout, then
+        wait_idle(timeout). Called on the main loop, as resume() is: give it no timeout there."""
         self._pauses.add(reason)
         self.paused = True
-        if timeout is None:
-            return True
+        return True if timeout is None else self.wait_idle(timeout)
+
+    def wait_idle(self, timeout: float = PAUSE_WAIT_SECONDS) -> bool:
+        """After pause(): returns once no worker is in the middle of a keep-alive, or False after timeout
+        (a long job, e.g. saving lighting, holds one). Blocks: not on the main loop."""
         deadline = time.monotonic() + timeout
         barriers = []
         for s in self.list():

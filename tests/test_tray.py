@@ -1,3 +1,6 @@
+import os
+import threading
+import time
 import unittest
 from unittest import mock
 
@@ -201,6 +204,119 @@ class ScreenLock(unittest.TestCase):
         with mock.patch.object(gui_app.Gio, "bus_get_sync", return_value=bus):
             app._watch_lock()
         bus.signal_subscribe.assert_not_called()
+
+
+def wait_until(condition, timeout=2.0) -> bool:
+    deadline = time.monotonic() + timeout
+    while not condition():
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.01)
+    return True
+
+
+@unittest.skipIf(gui_app is None, "GTK 4 / libadwaita not installed")
+class QuitOffTheMainLoop(unittest.TestCase):
+    """Stopping the devices takes seconds (PipeWire graphs, threads): the window doesn't freeze meanwhile."""
+
+    def setUp(self):
+        with mock.patch.object(gui_app, "Manager"), mock.patch.object(gui_app, "Notifier"):
+            self.app = gui_app.App()
+        self.app.quit = mock.Mock()
+        self.app.window = mock.Mock()
+        self.timers = []
+        for p in (mock.patch.object(gui_app.GLib, "idle_add", side_effect=lambda fn, *a: fn(*a)),
+                  mock.patch.object(gui_app.GLib, "timeout_add_seconds",
+                                    side_effect=lambda s, fn: self.timers.append((s, fn)))):
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_quit_hides_at_once_and_ends_when_the_devices_are_stopped(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+        self.app.manager.stop.side_effect = lambda: release.wait(2)
+        start = time.monotonic()
+        self.app._quit()
+        self.assertLess(time.monotonic() - start, 0.1)
+        self.app.window.set_visible.assert_called_once_with(False)
+        self.app.quit.assert_not_called()
+        self.app._quit()  # clicked again meanwhile
+        self.app.show_window()  # nor shown again from the tray
+        self.app.window.present.assert_not_called()
+        release.set()
+        self.assertTrue(wait_until(lambda: self.app.quit.called))
+        self.app.manager.stop.assert_called_once()
+        self.assertEqual([s for s, _fn in self.timers], [gui_app.QUIT_LIMIT_SECONDS])
+
+    def test_a_stuck_stop_does_not_keep_the_app_running(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+        self.app.manager.stop.side_effect = lambda: release.wait(2)
+        self.app._quit()
+        with self.assertLogs(gui_app.applog.log, "WARNING"):
+            self.assertFalse(self.timers[0][1]())  # QUIT_LIMIT_SECONDS later
+        self.app.quit.assert_called_once()
+
+    def test_a_failing_stop_still_ends_the_app(self):
+        self.app.manager.stop.side_effect = RuntimeError("stuck")
+        with self.assertLogs(gui_app.applog.log, "ERROR"):
+            self.app._quit()
+            self.assertTrue(wait_until(lambda: self.app.quit.called))
+
+
+@unittest.skipIf(gui_app is None, "GTK 4 / libadwaita not installed")
+class SleepOffTheMainLoop(unittest.TestCase):
+    """Before suspend, lighting stops at once; waiting for a frame in progress happens on a thread."""
+
+    def setUp(self):
+        with mock.patch.object(gui_app, "Manager"), mock.patch.object(gui_app, "Notifier"):
+            self.app = gui_app.App()
+        self.inhibitors = []
+        GLib = gui_app.GLib
+
+        def inhibit(*_a):
+            r, w = os.pipe()
+            os.close(w)
+            self.inhibitors.append(r)
+            return GLib.Variant("(h)", (0,)), mock.Mock(steal_fds=lambda: [r])
+        bus = mock.Mock()
+        bus.call_with_unix_fd_list_sync.side_effect = inhibit
+        for p in (mock.patch.object(gui_app.Gio, "bus_get_sync", return_value=bus),
+                  mock.patch.object(gui_app.GLib, "idle_add", side_effect=lambda fn, *a: fn(*a))):
+            p.start()
+            self.addCleanup(p.stop)
+        self.app._watch_sleep()
+        signal = bus.signal_subscribe.call_args.args[-1]
+        self.sleep = lambda going: signal(None, None, None, None, None, GLib.Variant("(b)", (going,)))
+        self.addCleanup(lambda: self.app._sleep_fd is not None and os.close(self.app._sleep_fd))
+
+    def test_frames_stop_at_once_and_sleep_waits_on_a_thread(self):
+        waiting, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+        self.app.manager.wait_idle.side_effect = lambda: (waiting.set(), release.wait(2))
+        start = time.monotonic()
+        self.sleep(True)
+        self.assertLess(time.monotonic() - start, 0.1)
+        self.app.manager.pause.assert_called_once_with(timeout=None)
+        self.assertTrue(waiting.wait(1))
+        self.assertIsNotNone(self.app._sleep_fd)  # logind still waits for us
+        release.set()
+        self.assertTrue(wait_until(lambda: self.app._sleep_fd is None))  # now it may suspend
+        self.sleep(False)
+        self.app.manager.resume.assert_called_once()
+        self.assertEqual(len(self.inhibitors), 2)  # taken again for the next sleep
+
+    def test_a_resume_before_the_wait_ends_keeps_the_inhibitor_for_next_time(self):
+        release = threading.Event()
+        self.addCleanup(release.set)
+        self.app.manager.wait_idle.side_effect = lambda: release.wait(2)
+        self.sleep(True)
+        self.sleep(False)  # no inhibitor delay: suspended and woke up while still waiting
+        held = self.app._sleep_fd
+        release.set()
+        time.sleep(0.1)
+        self.assertEqual(self.app._sleep_fd, held)
+        self.assertIsNotNone(held)
 
 
 if __name__ == "__main__":
