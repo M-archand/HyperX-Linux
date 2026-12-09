@@ -98,7 +98,15 @@ SEAT_LATE_RULES = ("/etc/udev/rules.d/73-seat-late.rules", "/usr/lib/udev/rules.
 
 def uaccess_supported() -> bool:
     """TAG+="uaccess" needs a seat manager (logind, or elogind on eudev systems) and the rule that turns
-    the tag into permissions (73-seat-late.rules, shipped by systemd and by elogind)."""
+    the tag into permissions (73-seat-late.rules, shipped by systemd and by elogind). The Flatpak's
+    sandbox has neither: it asks the host."""
+    if os.environ.get("FLATPAK_ID"):
+        check = 'test -d /run/systemd/seats && grep -qs uaccess "$@"'
+        try:
+            return subprocess.run(["flatpak-spawn", "--host", "sh", "-c", check, "sh", *SEAT_LATE_RULES],
+                                  capture_output=True, timeout=5).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            return True  # can't ask: most systems have logind
     if not os.path.isdir("/run/systemd/seats"):
         return False
     for path in SEAT_LATE_RULES:
@@ -132,9 +140,12 @@ def root_script() -> str:
             f"usermod -aG {group} \"$1\"; else addgroup \"$1\" {group}; fi; }} && " + install)
 
 
-def install_command(in_flatpak: bool) -> str:
-    """Shell command that installs the rules; shown to users who prefer the terminal."""
+def install_command(in_flatpak: bool, group: str | None = None) -> str:
+    """Shell command that installs the rules; shown to users who prefer the terminal. `group`: the
+    system's, from system_group()."""
     cmd = f"flatpak run {APP_ID} udev-rules" if in_flatpak else "hyperx-linux udev-rules"
+    if group:
+        cmd += f" --group {group}"
     return (f"{cmd} | sudo tee {RULES_PATH} >/dev/null && sudo udevadm control --reload-rules "
             f"&& sudo udevadm trigger {TRIGGER}")
 

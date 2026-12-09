@@ -101,10 +101,30 @@ class RulesBanner(unittest.TestCase):
         self.assertNotEqual(self.win.rules_banner.get_title(), "old rules")
 
     def test_without_admin_rights_its_button_copies_the_command(self):
-        with mock.patch.object(window, "IN_FLATPAK", True):
+        with mock.patch.object(window, "IN_FLATPAK", True), mock.patch.object(window, "system_group", lambda: None):
             Window._on_rules_banner(self.win)
         self.clipboard.set.assert_called_once_with(window.install_command(True))
         self.win._update_rules.assert_not_called()
+
+    def test_the_copied_command_keeps_the_systems_group(self):
+        with mock.patch.object(window, "IN_FLATPAK", True), \
+                mock.patch.object(window, "system_group", lambda: "hyperx"):
+            Window._on_rules_banner(self.win)
+        self.assertIn(" udev-rules --group hyperx | sudo tee ", self.clipboard.set.call_args.args[0])
+
+    def test_outdated_rules_show_it_without_admin_rights_too(self):
+        # the Flatpak (and a system without pkexec) used to keep it hidden: users only found out when a
+        # remap failed
+        groups = []
+        for can_install, label in ((False, window._("Copy command")), (True, window._("Update"))):
+            with mock.patch.object(window, "outdated", lambda group: groups.append(group) or True), \
+                    mock.patch.object(window, "system_group", lambda: "hyperx"):
+                banner = Window._new_rules_banner(can_install)
+            self.assertTrue(banner.get_revealed())
+            self.assertEqual(banner.get_button_label(), label)
+        self.assertEqual(groups, ["hyperx", "hyperx"])
+        with mock.patch.object(window, "outdated", lambda group: False):
+            self.assertFalse(Window._new_rules_banner(False).get_revealed())
 
     def test_with_pkexec_its_button_installs_the_rules(self):
         self.win._can_install = True

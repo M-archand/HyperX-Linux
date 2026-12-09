@@ -296,7 +296,37 @@ class Udev(unittest.TestCase):
         from hyperx_linux import APP_ID
         from hyperx_linux.udev import RULES_PATH, install_command
         self.assertTrue(install_command(False).startswith("hyperx-linux udev-rules | sudo tee " + RULES_PATH))
-        self.assertTrue(install_command(True).startswith(f"flatpak run {APP_ID} udev-rules"))
+        self.assertTrue(install_command(True).startswith(f"flatpak run {APP_ID} udev-rules | sudo tee"))
+        self.assertTrue(install_command(True, "hyperx").startswith(
+            f"flatpak run {APP_ID} udev-rules --group hyperx | sudo tee " + RULES_PATH))
+
+    def test_the_flatpak_asks_the_host_about_uaccess(self):
+        # the sandbox has no /run/systemd/seats nor 73-seat-late.rules: it would always pick the group
+        import subprocess
+        from hyperx_linux import udev
+        with mock.patch.dict("os.environ", {"FLATPAK_ID": "x"}), \
+                mock.patch.object(udev.subprocess, "run") as run:
+            for code, expected in ((0, True), (1, False)):
+                run.return_value = subprocess.CompletedProcess([], code)
+                self.assertIs(udev.uaccess_supported(), expected)
+            self.assertEqual(run.call_args.args[0][:2], ["flatpak-spawn", "--host"])
+            run.side_effect = OSError("no flatpak-spawn")
+            self.assertTrue(udev.uaccess_supported(), "can't ask: most systems have logind")
+
+    def test_the_hosts_check_agrees_with_the_native_one(self):
+        # the same shell command the Flatpak sends to the host, run here without flatpak-spawn
+        import subprocess
+        from hyperx_linux import udev
+        with mock.patch.dict("os.environ", clear=True):
+            native = udev.uaccess_supported()
+        real_run = subprocess.run
+
+        def on_this_host(cmd, **kw):
+            self.assertEqual(cmd[:2], ["flatpak-spawn", "--host"])
+            return real_run(cmd[2:], **kw)
+        with mock.patch.dict("os.environ", {"FLATPAK_ID": "x"}), \
+                mock.patch.object(udev.subprocess, "run", on_this_host):
+            self.assertIs(udev.uaccess_supported(), native)
 
 
 if __name__ == "__main__":

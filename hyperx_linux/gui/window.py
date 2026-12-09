@@ -123,13 +123,8 @@ class Window(Adw.ApplicationWindow):
         self.toasts = Adw.ToastOverlay(child=self.stack, vexpand=True)
         content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, hexpand=True)
         content.append(header)
-        # the rules banner: shown for rules from an older version, and when remapped buttons can't be read.
-        # The sandbox (and a system without pkexec) can't ask for admin rights: it copies the command instead.
         self._can_install = not IN_FLATPAK and shutil.which("pkexec") is not None
-        self.rules_banner = Adw.Banner(title=_("This version needs updated permissions (headset buttons, "
-                                               "new devices)"),
-                                       button_label=_("Update") if self._can_install else _("Copy command"),
-                                       revealed=self._can_install and outdated(system_group()))
+        self.rules_banner = self._new_rules_banner(self._can_install)
         self.rules_banner.connect("button-clicked", lambda *_a: self._on_rules_banner())
         content.append(self.rules_banner)
         content.append(self.toasts)
@@ -258,7 +253,7 @@ class Window(Adw.ApplicationWindow):
     def _permission_page(self) -> Gtk.Widget:
         page = Adw.StatusPage(icon_name="dialog-warning-symbolic", title=_("No permission to access the device"))
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18)
-        command = Gtk.Label(label=install_command(IN_FLATPAK), selectable=True, wrap=True,
+        command = Gtk.Label(label=install_command(IN_FLATPAK, system_group()), selectable=True, wrap=True,
                             css_classes=["monospace", "card"], margin_start=12, margin_end=12)
         command.set_wrap_mode(Pango.WrapMode.CHAR)
         if IN_FLATPAK or not shutil.which("pkexec"):  # the sandbox can't ask for admin rights
@@ -322,7 +317,7 @@ class Window(Adw.ApplicationWindow):
         if self._can_install:
             self._update_rules()
             return
-        self.get_clipboard().set(install_command(IN_FLATPAK))
+        self.get_clipboard().set(install_command(IN_FLATPAK, system_group()))
         self.toasts.add_toast(Adw.Toast(title=_("Command copied: run it in a terminal, then choose the "
                                                 "button's action again"), timeout=10))
 
@@ -332,7 +327,7 @@ class Window(Adw.ApplicationWindow):
                 self.rules_banner.set_revealed(False)
                 self.toasts.add_toast(Adw.Toast(title=_("Permissions updated")))
             elif not cancelled:
-                self.toasts.add_toast(Adw.Toast(title=err or install_command(False), timeout=10))
+                self.toasts.add_toast(Adw.Toast(title=err or install_command(False, system_group()), timeout=10))
         self._install_rules(done)
 
     @staticmethod
@@ -367,6 +362,14 @@ class Window(Adw.ApplicationWindow):
         page = self.pages.get(self._selected or "")
         if page:
             page.session.refresh()
+
+    @staticmethod
+    def _new_rules_banner(can_install: bool) -> Adw.Banner:
+        """Shown for rules from an older version, and when remapped buttons can't be read. The sandbox
+        (and a system without pkexec) can't ask for admin rights: its button copies the command instead."""
+        return Adw.Banner(title=_("This version needs updated permissions (headset buttons, new devices)"),
+                          button_label=_("Update") if can_install else _("Copy command"),
+                          revealed=outdated(system_group()))
 
     # ----------------------------------------------------------------- events
     def toast(self, text: str) -> None:
