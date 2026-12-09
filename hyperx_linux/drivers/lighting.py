@@ -54,6 +54,10 @@ class QuadCast2S(UniversalDevice):
         else:
             raise KeyError(control_id)
 
+    @property
+    def streaming(self) -> bool:
+        return self._color is not None
+
     def keepalive(self):
         if self._color is None:
             return
@@ -86,6 +90,10 @@ class QuadCast2(Driver):
         self._level = max(0, min(100, int(value))) * 0xF2 // 100  # 0xF2 = NGENUITY's maximum
         self.set_value("brightness", int(value))
         self.keepalive()
+
+    @property
+    def streaming(self) -> bool:
+        return self._level is not None
 
     def keepalive(self):
         if self._level is None:
@@ -123,6 +131,10 @@ class FuryUltra(Driver):
             raise KeyError(control_id)
         self.set_value(control_id, value)
         self.keepalive()
+
+    @property
+    def streaming(self) -> bool:
+        return self._color is not None
 
     def keepalive(self):
         if self._color is None:

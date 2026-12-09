@@ -456,6 +456,18 @@ class HeldSettings(unittest.TestCase):
                 self.assertTrue(all(c.group == C.Group.LIGHTING and not isinstance(c, C.Action) for c in held))
                 self.assertTrue(not held or drv.keepalive_seconds)
 
+    def test_nothing_is_streamed_until_something_is_picked(self):
+        for d in DRIVERS:
+            drv = d(FakeNode(lambda pkt: None), Recorder())
+            held = sorted(c.id for c in drv.controls if drv.held(c.id))
+            if not held:
+                continue
+            with self.subTest(driver=d.__name__):
+                self.assertFalse(drv.streaming)  # the session worker doesn't wake for it
+                picked = "color" if "color" in held else held[0]
+                drv.apply(picked, sample_value(drv.control(picked)))
+                self.assertTrue(drv.streaming)
+
     def test_which_settings_are_held(self):
         from hyperx_linux.drivers.mouse_dseries import HasteWireless
         from hyperx_linux.drivers.ngenuity_kb import AlloyOrigins65

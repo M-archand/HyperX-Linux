@@ -224,7 +224,8 @@ leave it out again. `udev-rules --all` grants everything again.
 - **Microphone gain and polar pattern.** Gain is a regular USB audio control: use your sound
   settings. Polar pattern is a physical switch or knob.
 - **Lighting keeps running only while the app runs**, for devices whose static colour only exists in
-  volatile direct mode.
+  volatile direct mode. It also pauses while the screen is locked (when your locker tells logind) and
+  during sleep, so these devices show their own lighting until you are back.
 
 ## How it was made
 

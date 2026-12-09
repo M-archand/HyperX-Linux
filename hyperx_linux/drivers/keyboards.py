@@ -62,6 +62,10 @@ class KeyboardLighting(Driver):
         else:
             raise KeyError(control_id)
 
+    @property
+    def streaming(self) -> bool:
+        return self._color is not None
+
     def keepalive(self):
         if self._color is not None:
             rgb = self._color if self.hardware_brightness else scale(self._color, self._brightness)

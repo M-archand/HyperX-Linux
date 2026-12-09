@@ -147,6 +147,10 @@ class UniversalMouse(UniversalDevice):
         self._write(LIVE_HEADER, 1, 0)
         self._write(LIVE_COLOR, 0, 0, *(self._live_color * self.leds))
 
+    @property
+    def streaming(self) -> bool:
+        return self._live_color is not None
+
     def keepalive(self) -> None:
         self._send_live_color()
 

@@ -49,6 +49,10 @@ class Feature7Mouse(Driver):
         self.set_value(control_id, value)
         self.keepalive()
 
+    @property
+    def streaming(self) -> bool:
+        return self._color is not None
+
     def keepalive(self):
         if self._color is not None:
             self.node.set_feature(self.frame(scale(self._color, self._brightness)))

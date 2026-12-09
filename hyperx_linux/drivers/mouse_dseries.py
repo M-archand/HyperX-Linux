@@ -204,6 +204,10 @@ class DSeriesMouse(Driver):
         r, g, b = self._color
         self._cmd(0xD2, self.led_zone, 0x00, 0x08, r, g, b, r, g, b, self._brightness, 0x00)
 
+    @property
+    def streaming(self) -> bool:
+        return self.live_color_reverts and self._color is not None
+
     def keepalive(self) -> None:
         if self.live_color_reverts:
             self._send_led()
@@ -338,6 +342,10 @@ class FPSProCD(Driver):
             self.set_value("color", self._color)
         else:
             raise KeyError(control_id)
+
+    @property
+    def streaming(self) -> bool:
+        return self._color is not None
 
     def keepalive(self):
         if self._color:

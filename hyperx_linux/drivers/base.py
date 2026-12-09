@@ -106,7 +106,13 @@ class Driver:
         """Unsolicited input reports (events, buttons)."""
 
     def keepalive(self) -> None:
-        """Called every keepalive_seconds when set (devices that forget state)."""
+        """Called every keepalive_seconds when set (devices that forget state), while streaming."""
+
+    @property
+    def streaming(self) -> bool:
+        """True while keepalive() has something to re-send (a colour was picked). While False, the
+        session worker doesn't wake every keepalive_seconds for it."""
+        return True
 
     def held(self, control_id: str) -> bool:
         """The device keeps this setting only while it is re-sent (keepalive() sends it) and goes back

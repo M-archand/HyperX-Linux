@@ -64,6 +64,7 @@ class App(Adw.Application):
         Adw.StyleManager.get_default().connect("notify::dark", lambda *_a: self._update_tray(force=True))
         self._update_tray()
         self._watch_sleep()
+        self._watch_lock()
         self.manager.start()
 
     def _watch_sleep(self):
@@ -87,6 +88,40 @@ class App(Adw.Application):
                 self._inhibit_sleep()
         bus.signal_subscribe("org.freedesktop.login1", "org.freedesktop.login1.Manager", "PrepareForSleep",
                              "/org/freedesktop/login1", None, Gio.DBusSignalFlags.NONE, on_signal)
+
+    def _watch_lock(self):
+        """Pause lighting streams while the session is locked: the devices show their own lighting until
+        it is unlocked, and wireless ones save battery. Follows logind's LockedHint, which GNOME, KDE and
+        other lockers set; without logind, or with a locker that doesn't set it, the lighting keeps going."""
+        login1, session = "org.freedesktop.login1", "org.freedesktop.login1.Session"
+        try:
+            bus = Gio.bus_get_sync(Gio.BusType.SYSTEM)
+            path = bus.call_sync(login1, "/org/freedesktop/login1", "org.freedesktop.login1.Manager", "GetSession",
+                                 GLib.Variant("(s)", ("auto",)), GLib.VariantType("(o)"),
+                                 Gio.DBusCallFlags.NONE, -1, None).unpack()[0]
+        except GLib.Error as e:  # no logind, or not started from a login session
+            applog.log.info("lighting keeps going while the screen is locked: %s", e.message)
+            return
+
+        def on_changed(_conn, _sender, _path, _iface, _signal, params):
+            _name, changed, _invalidated = params.unpack()
+            if "LockedHint" in changed:
+                self._set_locked(changed["LockedHint"])
+        bus.signal_subscribe(login1, "org.freedesktop.DBus.Properties", "PropertiesChanged", path, session,
+                             Gio.DBusSignalFlags.NONE, on_changed)
+        try:  # started while locked (autostart racing the locker)
+            locked = bus.call_sync(login1, path, "org.freedesktop.DBus.Properties", "Get",
+                                   GLib.Variant("(ss)", (session, "LockedHint")), GLib.VariantType("(v)"),
+                                   Gio.DBusCallFlags.NONE, -1, None).unpack()[0]
+        except GLib.Error:
+            return
+        self._set_locked(locked)
+
+    def _set_locked(self, locked: bool) -> None:
+        if locked:
+            self.manager.pause(timeout=None, reason="lock")
+        else:
+            self.manager.resume("lock")
 
     def _inhibit_sleep(self) -> None:
         if self._sleep_fd is not None or self._sleep_bus is None:

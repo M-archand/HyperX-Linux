@@ -215,13 +215,13 @@ class Session(Device):
                 self._safe(self.driver.poll, "poll")
                 next_poll = now + self.driver.poll_seconds
             # read each time: a driver can change it (a keyboard needs fewer frames for a still picture)
-            ka = self.driver.keepalive_seconds
+            ka = self._keepalive_seconds()
             if ka and now >= last_ka + (retry or ka):
-                if not self.manager.paused and self.driver.online is not False:  # not while a wireless one is off
+                if self.driver.online is not False:  # not while a wireless one is off
                     ok = self._safe(self.driver.keepalive, "keepalive")
                     retry = None if ok else min((retry or ka) * 2, max(ka, KEEPALIVE_RETRY_MAX))
                 last_ka = now
-                ka = self.driver.keepalive_seconds
+                ka = self._keepalive_seconds()
             next_ka = last_ka + (retry or ka) if ka else next_poll
             # sleep until the next poll or keep-alive; a job, stop() or an unplug (_on_close) wakes it earlier
             wait = min(next_poll, next_ka) - time.monotonic()
@@ -232,6 +232,14 @@ class Session(Device):
             if job is None:
                 break
             self._safe(job)
+
+    def _keepalive_seconds(self) -> float | None:
+        """How often the driver's keepalive() is due. None while it has nothing to send (no colour picked)
+        or the manager is paused (sleep, a locked session): the worker then sleeps until its next poll or
+        job. A job is also what ends that: an apply() that picks a colour, or resume()."""
+        if self.manager.paused or not self.driver.streaming:
+            return None
+        return self.driver.keepalive_seconds
 
     def _safe(self, fn: Callable[[], None], task: str | None = None) -> bool:
         """Run fn and report a failure as an "error" event. A repeating task (poll, keepalive) reports
@@ -360,7 +368,8 @@ class Manager:
         self._errors: dict[str, str] = {}  # usb path -> open error (e.g. permissions)
         self._failed: dict[str, NodeInfo] = {}  # usb path -> the node that couldn't be opened
         self.scan_error: str | None = None  # why looking for devices failed (a bug, not a device problem)
-        self.paused = False  # stop lighting keep-alives (system going to sleep)
+        self.paused = False  # stop lighting keep-alives: the system going to sleep, or the session locked
+        self._pauses: set[str] = set()  # why: "sleep", "lock" (see pause())
         self.on_change: Callable[[Session | None, str, object], None] = lambda s, k, v: None
         self._lock = threading.Lock()
         self._stop = threading.Event()
@@ -384,10 +393,15 @@ class Manager:
     def start(self) -> None:
         self._thread.start()
 
-    def pause(self, timeout: float = PAUSE_WAIT_SECONDS) -> bool:
-        """Stop the keep-alives (lighting frames) before the system sleeps. Returns once no worker is
-        in the middle of one, or False after timeout (a long job, e.g. saving lighting, holds one)."""
+    def pause(self, timeout: float | None = PAUSE_WAIT_SECONDS, reason: str = "sleep") -> bool:
+        """Stop the keep-alives (lighting frames): "sleep" before the system sleeps, "lock" while the
+        session is locked (the devices show their own lighting meanwhile). With a timeout, returns once
+        no worker is in the middle of one, or False after it (a long job, e.g. saving lighting, holds
+        one). Called on the main loop, as resume() is."""
+        self._pauses.add(reason)
         self.paused = True
+        if timeout is None:
+            return True
         deadline = time.monotonic() + timeout
         barriers = []
         for s in self.list():
@@ -400,8 +414,15 @@ class Manager:
             log.warning("still busy when the system went to sleep: %s", ", ".join(busy))
         return not busy
 
-    def resume(self) -> None:
+    def resume(self, reason: str = "sleep") -> None:
+        """End a pause(reason). Once no reason is left, the workers send their lighting again at once."""
+        self._pauses.discard(reason)
+        if self._pauses:
+            return
         self.paused = False
+        for s in self.list():
+            if not s.closed:
+                s.submit(lambda: None)  # wakes a worker that sleeps until its next poll (see _keepalive_seconds)
 
     def stop(self) -> None:
         self._stop.set()

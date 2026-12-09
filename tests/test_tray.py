@@ -157,5 +157,51 @@ class AppWithoutTray(unittest.TestCase):
         self.app.notifier.notify.assert_not_called()
 
 
+@unittest.skipIf(gui_app is None, "GTK 4 / libadwaita not installed")
+class ScreenLock(unittest.TestCase):
+    """Lighting streams pause while logind says the session is locked."""
+
+    def watch(self, locked_now=False):
+        with mock.patch.object(gui_app, "Manager"), mock.patch.object(gui_app, "Notifier"):
+            app = gui_app.App()
+        GLib = gui_app.GLib
+        bus = mock.Mock()
+        bus.call_sync.side_effect = [GLib.Variant("(o)", ("/org/freedesktop/login1/session/_3",)),
+                                     GLib.Variant("(v)", (GLib.Variant("b", locked_now),))]
+        with mock.patch.object(gui_app.Gio, "bus_get_sync", return_value=bus):
+            app._watch_lock()
+        args = bus.signal_subscribe.call_args.args
+        self.assertEqual(args[2:5], ("PropertiesChanged", "/org/freedesktop/login1/session/_3",
+                                     "org.freedesktop.login1.Session"))
+
+        def changed(props):
+            params = GLib.Variant("(sa{sv}as)", ("org.freedesktop.login1.Session", props, []))
+            args[-1](None, None, None, None, None, params)
+        return app.manager, changed
+
+    def test_lock_pauses_and_unlock_resumes(self):
+        manager, changed = self.watch()
+        manager.resume.assert_called_once_with("lock")  # unlocked when the app starts
+        changed({"LockedHint": gui_app.GLib.Variant("b", True)})
+        manager.pause.assert_called_once_with(timeout=None, reason="lock")
+        changed({"IdleHint": gui_app.GLib.Variant("b", True)})  # other properties change nothing
+        self.assertEqual((manager.pause.call_count, manager.resume.call_count), (1, 1))
+        changed({"LockedHint": gui_app.GLib.Variant("b", False)})
+        self.assertEqual(manager.resume.call_count, 2)
+
+    def test_started_while_locked(self):
+        manager, _changed = self.watch(locked_now=True)
+        manager.pause.assert_called_once_with(timeout=None, reason="lock")
+
+    def test_without_logind_nothing_is_followed(self):
+        with mock.patch.object(gui_app, "Manager"), mock.patch.object(gui_app, "Notifier"):
+            app = gui_app.App()
+        bus = mock.Mock()
+        bus.call_sync.side_effect = gui_app.GLib.Error("no logind")
+        with mock.patch.object(gui_app.Gio, "bus_get_sync", return_value=bus):
+            app._watch_lock()
+        bus.signal_subscribe.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

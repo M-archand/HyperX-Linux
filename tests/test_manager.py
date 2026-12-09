@@ -58,6 +58,11 @@ class OfflineMouse(StreamingDriver):
         self.online = False
 
 
+class UnpickedKeyboard(StreamingDriver):
+    """A keyboard that streams once a colour is picked, and none is yet."""
+    streaming = False
+
+
 class IdleDevice(Driver):
     """Nothing to stream: only polled (battery) every minute, like most headsets."""
     name = "Idle device"
@@ -333,6 +338,19 @@ class SessionWorkerTests(SessionTestCase):
         self.run_for(s, 0.2)
         self.assertEqual(s.driver.keepalives, 0)
 
+    def test_no_wakeups_until_a_colour_is_picked(self):
+        s = self.session(UnpickedKeyboard)
+        s._jobs = CountingQueue()
+        self.run_for(s, 0.3)
+        self.assertEqual(s.driver.keepalives, 0)
+        self.assertLessEqual(s._jobs.waits, 2)  # streaming, it would wake every 20 ms
+
+    def test_picking_a_colour_starts_the_stream(self):
+        s = self.session(UnpickedKeyboard)
+        s.submit(lambda: setattr(s.driver, "streaming", True))  # e.g. apply("color", ...)
+        self.run_for(s, 0.3)
+        self.assertGreater(s.driver.keepalives, 5)
+
     def test_idle_worker_sleeps_until_its_poll(self):
         s = self.session(IdleDevice)
         s._jobs = CountingQueue()
@@ -387,6 +405,26 @@ class PauseTests(SessionTestCase):
             self.assertFalse(self.manager.pause(timeout=0.1))
         self.assertLess(time.monotonic() - start, 0.3)
         self.assertIn("still busy when the system went to sleep", logs.output[0])
+
+    def test_a_locked_session_stops_the_frames_until_unlocked(self):
+        s = self.session(StreamingDriver)
+        s._jobs = CountingQueue()
+        self.manager.sessions[s.key] = s
+        self.start(s)
+        time.sleep(0.1)
+        self.assertTrue(self.manager.pause(timeout=None, reason="lock"))
+        time.sleep(0.05)  # a frame in progress ends
+        sent, waits = s.driver.keepalives, s._jobs.waits
+        self.manager.pause(reason="sleep")  # locked, then suspended
+        self.manager.resume("sleep")
+        time.sleep(0.2)
+        self.assertTrue(self.manager.paused)  # still locked
+        self.assertEqual(s.driver.keepalives, sent)
+        self.assertLessEqual(s._jobs.waits - waits, 2)  # the sleep barrier: no wake-up every 20 ms
+        self.manager.resume("lock")
+        time.sleep(0.1)
+        self.assertFalse(self.manager.paused)
+        self.assertGreater(s.driver.keepalives, sent)  # at once, not at the next poll
 
     def test_closed_sessions_are_not_waited_for(self):
         s = self.session(IdleDevice)  # worker never started
