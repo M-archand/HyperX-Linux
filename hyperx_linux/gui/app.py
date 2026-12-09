@@ -13,13 +13,14 @@ gi.require_version("Adw", "1")
 from gi.repository import Adw, Gdk, Gio, GLib, Gtk  # noqa: E402
 
 from .. import APP_ID, REPO_URL, __version__  # noqa: E402
+from .. import autostart  # noqa: E402
 from .. import controls as C  # noqa: E402
 from .. import log as applog  # noqa: E402
 from ..i18n import _  # noqa: E402
 from ..lock import APP  # noqa: E402
 from ..manager import Manager, Session  # noqa: E402
 from .page import battery_icon  # noqa: E402
-from . import autostart, compat, theme  # noqa: E402
+from . import compat, theme  # noqa: E402
 from .tray import MenuItem, Notifier, Tray  # noqa: E402
 from .trayicon import battery_pixmaps  # noqa: E402
 from .window import APP_NAME, Window  # noqa: E402
@@ -262,7 +263,8 @@ class App(Adw.Application):
             row = Adw.SwitchRow(title=_(title), subtitle=_(subtitle), active=bool(cfg[key]))
             row.connect("notify::active", lambda w, _p, k=key: self._set_pref(k, w.get_active()))
             rows.append(row)
-        start = autostart.is_enabled(APP_ID) or bool(cfg.data.get("autostart"))
+        # the entry itself, as install.sh may have written or removed it; the Flatpak's portal can't be asked
+        start = bool(cfg.data.get("autostart")) if autostart.IN_FLATPAK else autostart.is_enabled(APP_ID)
         row = Adw.SwitchRow(title=_("Start in the tray at login"), active=start)
         row.connect("notify::active", lambda w, _p: self._set_autostart(w.get_active()))
         rows.append(row)

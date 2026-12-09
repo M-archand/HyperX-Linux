@@ -16,7 +16,7 @@ from ..buttons import NO_INPUT_PERMISSION  # noqa: E402
 from ..catalog import DETECTION_ONLY  # noqa: E402
 from ..drivers import display_name  # noqa: E402
 from ..udev import install_command, outdated, root_script, rules_for_update, system_group  # noqa: E402
-from .autostart import IN_FLATPAK  # noqa: E402
+from ..autostart import IN_FLATPAK  # noqa: E402
 from ..i18n import _  # noqa: E402
 from .home import HomePage  # noqa: E402
 from .page import FALLBACK_ICON, KIND_ICONS, DevicePage, battery_icon, features_of, themed  # noqa: E402

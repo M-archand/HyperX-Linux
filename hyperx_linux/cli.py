@@ -6,7 +6,7 @@ import math
 import sys
 import time
 
-from . import __version__
+from . import APP_ID, __version__, autostart
 from . import controls as C
 from . import dpi, keymap
 from .config import Config
@@ -21,7 +21,8 @@ from .udev import root_script, system_group
 COMMANDS = {"list", "status", "get", "set", "listen", "diag", "udev-rules", "devices"}
 DEVICE_COMMANDS = {"status", "get", "set", "listen"}  # open devices: not while the app or another command does
 # for install.sh, so it makes the same decisions as the app: not in --help
-HIDDEN = {"udev-group": lambda: system_group() or "", "udev-root-script": lambda: root_script()}
+HIDDEN = {"udev-group": lambda: system_group() or "", "udev-root-script": lambda: root_script(),
+          "autostart": lambda mode="": autostart.install(APP_ID, mode, Config())}
 COMMANDS |= set(HIDDEN)
 
 
@@ -418,7 +419,9 @@ def main(argv: list[str]) -> int:
     p.add_argument("--markdown", action="store_true")
     p.set_defaults(fn=cmd_devices)
     if argv[:1] and argv[0] in HIDDEN:
-        print(HIDDEN[argv[0]]())
+        out = HIDDEN[argv[0]](*argv[1:])
+        if out is not None:
+            print(out)
         return 0
     a = ap.parse_args(argv)
     try:

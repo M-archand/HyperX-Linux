@@ -191,7 +191,7 @@ main() {
 
     install_rules
 
-    mkdir -p "$(dirname "$BIN")" "$APPS" "$AUTOSTART" "$(dirname "$ICON")"
+    mkdir -p "$(dirname "$BIN")" "$APPS" "$(dirname "$ICON")"
     cat > "$BIN" <<EOF
 #!/bin/sh
 PYTHONPATH="$SRC\${PYTHONPATH:+:\$PYTHONPATH}" exec python3 -m hyperx_linux "\$@"
@@ -199,11 +199,8 @@ EOF
     chmod +x "$BIN"
     cp "$SRC/data/icons/$APP_ID.svg" "$ICON"
     desktop_entry "" > "$APPS/$APP_ID.desktop"
-    if [ -n "$want_autostart" ]; then
-        desktop_entry "--background" > "$AUTOSTART/$APP_ID.desktop"
-    else
-        rm -f "$AUTOSTART/$APP_ID.desktop"
-    fi
+    # written by the app's code, as its preference does; "default" keeps a choice made in the app
+    if [ -n "$want_autostart" ]; then hx autostart default; else hx autostart off; fi
     if command -v update-desktop-database >/dev/null 2>&1; then update-desktop-database "$APPS" 2>/dev/null || true; fi
 
     say "Done. Open \"HyperX Linux\" from the app menu, or run 'hyperx-linux' (window) or 'hyperx-linux status' (terminal)."
