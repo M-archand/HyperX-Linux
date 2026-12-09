@@ -9,3 +9,4 @@ Terminal=false
 Categories=Settings;HardwareSettings;
 Keywords=hyperx;ngenuity;headset;mouse;keyboard;microphone;
 StartupNotify=false
+X-Flatpak-RenamedFrom=io.github.gabrielroncari.HyperXLinux.desktop;

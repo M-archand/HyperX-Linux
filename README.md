@@ -143,6 +143,14 @@ Without systemd, use `udev-rules --group hyperx` instead and add yourself to tha
 (`sudo groupadd -r hyperx && sudo usermod -aG hyperx $USER`). To build the Flatpak yourself:
 `flatpak-builder --user --install --force-clean build-dir packaging/flatpak/io.github.m_archand.HyperXLinux.yml`.
 
+### Coming from the original HyperX Linux
+
+This fork has its own app ID (`io.github.m_archand.HyperXLinux`, was `io.github.gabrielroncari.HyperXLinux`).
+`install.sh` removes the original's menu entry, icon and login entry, so only one app starts and opens the
+devices; your settings in `~/.config/hyperx-linux` carry over as they are. The Flatpak takes over the
+original Flatpak's data the first time it starts; then remove the original with
+`flatpak uninstall io.github.gabrielroncari.HyperXLinux`.
+
 ### Tested with
 
 | | Versions |
@@ -150,7 +158,7 @@ Without systemd, use `udev-rules --group hyperx` instead and add yourself to tha
 | Python | 3.12 to 3.14 |
 | GTK / libadwaita | 4.14 / 1.5 with PyGObject 3.48 (Ubuntu 24.04, Pop!_OS 24.04: the oldest supported), 4.22 / 1.9 (current releases) |
 | Installer | real installs, dependencies included, on Fedora, openSUSE Tumbleweed, Arch, Void and Alpine 3.20 (each then read a real headset); bash, dash and BusyBox; the eudev (group) path in a dry run |
-| Real hardware | Cloud III S Wireless on Pop!_OS 24.04 (COSMIC), installed and as a Flatpak |
+| Real hardware | Cloud III S Wireless on Pop!_OS 24.04 (COSMIC), installed and as a Flatpak; Pulsefire Haste Wireless (2.4 GHz receiver) on Fedora 44 (KDE Plasma) |
 
 ## Use
 

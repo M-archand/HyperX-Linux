@@ -291,13 +291,14 @@ class Udev(unittest.TestCase):
         self.assertNotIn("udev-root-script", out.getvalue())
 
     def test_install_sh_asks_python_instead_of_repeating_it(self):
-        from hyperx_linux import APP_ID
+        from hyperx_linux import APP_ID, LEGACY_APP_IDS
         from hyperx_linux.udev import RULES_PATH
         text = (pathlib.Path(__file__).parent.parent / "install.sh").read_text()
         for duplicate in ("73-seat-late", "subsystem-match", "groupadd", "usermod", "/run/systemd/seats"):
             self.assertNotIn(duplicate, text, "install.sh should get this from hyperx_linux.udev")
         self.assertIn(f"\nRULE={RULES_PATH} ", text)  # kept for --uninstall, which runs before any download
         self.assertIn(f'\nAPP_ID="{APP_ID}"\n', text)
+        self.assertIn(f'\nLEGACY_APP_ID="{LEGACY_APP_IDS[0]}" ', text)  # its leftovers, removed on install
 
     def test_install_command(self):
         from hyperx_linux import APP_ID

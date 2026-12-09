@@ -19,7 +19,7 @@ import json
 import logging
 import os
 
-from . import APP_ID
+from . import APP_ID, LEGACY_APP_IDS
 from .audio import FLATPAK_ID, RUNTIME_DIR
 
 log = logging.getLogger(__name__)
@@ -48,9 +48,10 @@ def describe(holder: str, pid: int | None = None) -> str:
 def lock_paths() -> list[str]:
     paths = [os.path.join(RUNTIME_DIR, LOCK_NAME)]
     if not FLATPAK_ID:  # on the host RUNTIME_DIR is $XDG_RUNTIME_DIR/hyperx-linux
-        shared = os.path.join(os.path.dirname(RUNTIME_DIR), "app", APP_ID)
-        if os.path.isdir(shared):  # the Flatpak app has run in this session
-            paths.append(os.path.join(shared, "hyperx-linux", LOCK_NAME))
+        for app_id in (APP_ID, *LEGACY_APP_IDS):  # the original project's Flatpak may be installed too
+            shared = os.path.join(os.path.dirname(RUNTIME_DIR), "app", app_id)
+            if os.path.isdir(shared):  # that Flatpak app has run in this session
+                paths.append(os.path.join(shared, "hyperx-linux", LOCK_NAME))
     return paths
 
 

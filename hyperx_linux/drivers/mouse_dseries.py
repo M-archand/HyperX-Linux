@@ -283,7 +283,7 @@ class DartCable(Dart):
 
 class HasteWireless(DSeriesMouse):
     name = "HyperX Pulsefire Haste Wireless"
-    support = Support.COMMUNITY
+    support = Support.VERIFIED  # tested on hardware through its 2.4 GHz receiver
     wireless = True
     ids = ((0x03F0, 0x028E, "2.4 GHz dongle"),)
     interfaces = (2,)
@@ -299,6 +299,7 @@ class HasteWireless(DSeriesMouse):
 
 class HasteWirelessCable(HasteWireless):
     name = "HyperX Pulsefire Haste Wireless (USB cable)"
+    support = Support.COMMUNITY  # same commands, but not tried over the cable yet
     wireless = False
     ids = ((0x03F0, 0x048E, "USB cable"),)
 

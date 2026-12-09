@@ -155,7 +155,7 @@ ENV{HYPERX_LINUX_IF}=="02", ATTRS{idVendor}=="03f0", ATTRS{idProduct}=="068e", T
 ENV{HYPERX_LINUX_IF}=="01", ATTRS{idVendor}=="0951", ATTRS{idProduct}=="16e2", TAG+="uaccess"
 #   USB cable
 ENV{HYPERX_LINUX_IF}=="01", ATTRS{idVendor}=="03f0", ATTRS{idProduct}=="088e", TAG+="uaccess"
-# HyperX Pulsefire Haste Wireless [community]
+# HyperX Pulsefire Haste Wireless [verified]
 #   2.4 GHz dongle
 ENV{HYPERX_LINUX_IF}=="02", ATTRS{idVendor}=="03f0", ATTRS{idProduct}=="028e", TAG+="uaccess"
 # HyperX Pulsefire Haste Wireless (USB cable) [community]

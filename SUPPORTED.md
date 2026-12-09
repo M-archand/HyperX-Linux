@@ -2,7 +2,7 @@
 
 Generated from the drivers by `python3 -m tools.gen_docs`; do not edit by hand.
 
-**55 drivers**: 2 verified, 34 community, 19 experimental
+**55 drivers**: 3 verified, 33 community, 19 experimental
 (see [support levels](CONTRIBUTING.md#support-levels)). Protocol notes per family are in
 [docs/devices](docs/devices). Bootloader / firmware-update ids are never opened.
 
@@ -62,7 +62,7 @@ click; nothing is written to the mouse.
 | mouse | HyperX Pulsefire Haste 2 S Wireless (USB cable) | `03f0:0ab8` | experimental | battery, dpi, dpi-stage, polling, lift-off, color, brightness |
 | mouse | HyperX Pulsefire Haste 2 Wireless | `03f0:0f98, 03f0:0299` | community | battery, dpi, dpi-stage, polling, lift-off, color, brightness |
 | mouse | HyperX Pulsefire Haste 2 Wireless (USB cable) | `03f0:0d97, 03f0:0f97` | community | battery, dpi, dpi-stage, polling, lift-off, color, brightness |
-| mouse | HyperX Pulsefire Haste Wireless | `03f0:028e` | community | battery, dpi, dpi-stage, dpi-stages, polling, lift-off, color, brightness |
+| mouse | HyperX Pulsefire Haste Wireless | `03f0:028e` | verified | battery, dpi, dpi-stage, dpi-stages, polling, lift-off, color, brightness |
 | mouse | HyperX Pulsefire Haste Wireless (USB cable) | `03f0:048e` | community | battery, dpi, dpi-stage, dpi-stages, polling, lift-off, color, brightness |
 | mouse | HyperX Pulsefire Raid | `0951:16e4, 03f0:0290` | community | color, brightness |
 | mouse | HyperX Pulsefire Saga | `03f0:0ebe` | experimental | dpi, dpi-stage, polling, lift-off, color, brightness |

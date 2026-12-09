@@ -77,6 +77,16 @@ class LockTests(unittest.TestCase):
                                                               "devices.lock")])
 
 
+    def test_host_also_claims_the_original_projects_flatpak(self):
+        runtime = os.path.join(self.dir, "run")
+        legacy = os.path.join(runtime, "app", "io.github.gabrielroncari.HyperXLinux")
+        os.makedirs(legacy)  # its Flatpak ran in this session: both apps mustn't open the devices
+        with mock.patch.object(lock, "RUNTIME_DIR", os.path.join(runtime, "hyperx-linux")), \
+                mock.patch.object(lock, "FLATPAK_ID", None):
+            self.assertEqual(lock.lock_paths(), [os.path.join(runtime, "hyperx-linux", "devices.lock"),
+                                                 os.path.join(legacy, "hyperx-linux", "devices.lock")])
+
+
 class CliTests(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

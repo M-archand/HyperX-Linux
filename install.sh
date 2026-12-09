@@ -17,6 +17,7 @@ set -eu
 REPO="https://github.com/M-archand/HyperX-Linux"
 TARBALL="${HYPERX_LINUX_TARBALL:-$REPO/archive/refs/heads/main.tar.gz}"
 APP_ID="io.github.m_archand.HyperXLinux"
+LEGACY_APP_ID="io.github.gabrielroncari.HyperXLinux"   # the original project's (hyperx_linux.LEGACY_APP_IDS)
 BIN="$HOME/.local/bin/hyperx-linux"
 DATA="${XDG_DATA_HOME:-$HOME/.local/share}"
 DOWNLOADED="$DATA/hyperx-linux/app"
@@ -148,8 +149,24 @@ desktop_entry() {
     sed -e "s|@BIN@|$BIN|" -e "s|@ARGS@|$1|" -e "s|@ICON@|$APP_ID|" -e 's| $||' "$SRC/data/hyperx-linux.desktop.in"
 }
 
+# The original project installed the same launcher and settings, under its own app ID: its menu entry,
+# autostart entry and icon would start a second app that fights this one for the devices.
+remove_legacy() {
+    legacy="$APPS/$LEGACY_APP_ID.desktop $AUTOSTART/$LEGACY_APP_ID.desktop"
+    legacy="$legacy $DATA/icons/hicolor/scalable/apps/$LEGACY_APP_ID.svg"
+    found=
+    for f in $legacy; do
+        if [ -e "$f" ]; then rm -f "$f"; found=1; fi
+    done
+    if [ -n "$found" ]; then say "Removed the original HyperX Linux's menu entry, icon and autostart ($LEGACY_APP_ID)."; fi
+    if command -v flatpak >/dev/null 2>&1 && flatpak info "$LEGACY_APP_ID" >/dev/null 2>&1; then
+        say "The original HyperX Linux Flatpak is still installed: remove it with 'flatpak uninstall $LEGACY_APP_ID'."
+    fi
+}
+
 uninstall() {
     rm -f "$BIN" "$APPS/$APP_ID.desktop" "$AUTOSTART/$APP_ID.desktop" "$ICON"
+    remove_legacy
     rm -rf "$DOWNLOADED"
     rmdir "$DATA/hyperx-linux" 2>/dev/null || true
     if [ -e "$RULE" ]; then
@@ -190,6 +207,7 @@ main() {
     fi
 
     install_rules
+    remove_legacy
 
     mkdir -p "$(dirname "$BIN")" "$APPS" "$(dirname "$ICON")"
     cat > "$BIN" <<EOF
