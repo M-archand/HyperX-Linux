@@ -143,7 +143,8 @@ class DartMouse(unittest.TestCase):
         w = [p for p in self.node.written if p[1] == 0xD3 and p[2] == 0x02][-1]
         self.assertEqual(w[0], 0x00)  # no report id
         self.assertEqual(w[1:7], bytes([0xD3, 0x02, 0x01, 0x02, 64, 0]))
-        self.assertFalse(any(p[1] == 0xDE for p in self.node.written))  # never saves to EEPROM
+        # a DPI write never saves or uploads lighting
+        self.assertFalse(any(p[1] in (0xD9, 0xDA, 0xDB, 0xDE) for p in self.node.written))
 
     def test_dpi_button_moves_the_active_stage(self):
         # FF 03: stage 3 (0-based), on battery, awake, DPI button bit
