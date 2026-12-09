@@ -79,7 +79,7 @@ class Device:
     def _discard(self, driver: Driver | None) -> None:
         """Release what a constructor that failed half-way opened: the scan retries every SCAN_SECONDS,
         and each try would leak the nodes (a keyboard's driver opens a second one) and engines again."""
-        for close in [e.stop for e in self._engines] + ([driver.close] if driver else []) + [self.node.close]:
+        for close in self._engine_closers() + ([driver.close] if driver else []) + [self.node.close]:
             try:
                 close()
             except Exception:
@@ -115,6 +115,11 @@ class Device:
     def _engines(self) -> list:
         """What the app does on the computer for this device, besides talking to it."""
         return [e for e in (self.audio, self.buttons) if e is not None]
+
+    def _engine_closers(self) -> list:
+        """What ends each engine for good. The button mapper's close() also ends its worker thread and
+        pipe: each reconnect makes a new mapper, so stop() alone would leak them."""
+        return ([self.audio.stop] if self.audio else []) + ([self.buttons.close] if self.buttons else [])
 
     @property
     def controls(self) -> tuple[Control, ...]:
@@ -278,9 +283,9 @@ class Session(Device):
         self.manager._remove(self)
 
     def _stop_audio(self) -> None:
-        for engine in self._engines:
+        for close in self._engine_closers():
             try:
-                engine.stop()
+                close()
             except (OSError, ValueError):
                 pass
 

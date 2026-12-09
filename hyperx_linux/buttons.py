@@ -197,6 +197,8 @@ class ButtonMapper:
         self._abort = threading.Event()  # set by stop(): macros that repeat end at once
         self._held: set[int] = set()  # raw: keys passed on as pressed
         self._dropped = False  # raw: the kernel dropped events, skip to the end of the frame
+        self._closed = False
+        self._close_lock = threading.Lock()
         self._worker = threading.Thread(target=self._run_jobs, name="button-actions", daemon=True)
         self._worker.start()
 
@@ -265,7 +267,7 @@ class ButtonMapper:
     # -------------------------------------------------------------- reading
     def _update(self) -> None:
         """Hold the input device while a button is remapped; let it go otherwise."""
-        want = bool(self.remap)
+        want = bool(self.remap) and not self._closed
         if want and self._fd is None:
             self._open()
         elif not want and self._fd is not None:
@@ -342,6 +344,18 @@ class ButtonMapper:
         if self._virtual:
             self._virtual.close()
             self._virtual = None
+
+    def close(self) -> None:
+        """stop() for good, when the session ends: also end the actions worker and close the stop pipe.
+        stop() alone keeps them, because a remap later takes the buttons again."""
+        with self._close_lock:
+            if self._closed:
+                return
+            self._closed = True
+        self.stop()
+        self._jobs.put(None)  # the worker ends once the action in progress (if any) is done
+        os.close(self._stop_r)
+        os.close(self._stop_w)
 
     def _read(self) -> None:
         size = uinput.EVENT.size
@@ -480,6 +494,8 @@ class ButtonMapper:
     def _run_jobs(self) -> None:
         while True:
             job = self._jobs.get()
+            if job is None:  # close()
+                return
             action, run = job if isinstance(job, tuple) else (job, None)
             try:
                 if run:

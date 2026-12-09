@@ -144,6 +144,40 @@ class Buttons(unittest.TestCase):
         self.assertEqual(m.remap, {"previous": "sidetone"})  # kept: the next change or start opens it again
 
 
+
+class Lifecycle(unittest.TestCase):
+    """Every reconnect makes a new mapper: close() must give back its worker thread and pipe."""
+
+    def test_close_leaks_no_fd_or_thread(self):
+        fds, threads = len(os.listdir("/proc/self/fd")), threading.active_count()
+        for _ in range(20):
+            m, _calls, _done = mapper()
+            m.close()
+            m._worker.join(timeout=2)
+            self.assertFalse(m._worker.is_alive())
+        self.assertLessEqual(len(os.listdir("/proc/self/fd")), fds)
+        self.assertLessEqual(threading.active_count(), threads)
+
+    def test_close_twice_is_harmless(self):
+        m, _calls, _done = mapper()
+        m.close()
+        m.close()
+
+    def test_close_lets_the_buttons_go(self):
+        m, _calls, _done = mapper()
+        with tempfile.TemporaryDirectory() as tmp:
+            fifo = os.path.join(tmp, "event")
+            os.mkfifo(fifo)
+            m.event_path = fifo
+            with mock.patch.object(uinput, "available", lambda: False):
+                m.apply("buttons", {"previous": "sidetone"})
+                self.assertIsNotNone(m._fd)
+                m.close()
+                self.assertIsNone(m._fd)
+                m.apply("buttons", {"next": "sidetone"})  # a job that was already queued: no reopen
+                self.assertIsNone(m._fd)
+
+
 # ------------------------------------------------------------------ mice
 BTN_LEFT, BTN_RIGHT, BTN_MIDDLE, BTN_SIDE, BTN_EXTRA = 0x110, 0x111, 0x112, 0x113, 0x114
 EV_MSC, MSC_SCAN = 0x04, 0x04

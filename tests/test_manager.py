@@ -211,6 +211,19 @@ class SessionStartFailureTests(SessionTestCase):
         self.assertTrue(node.closed)
 
 
+
+class SessionEndTests(SessionTestCase):
+    def test_the_button_mapper_is_closed_for_good(self):
+        mapper = mock.Mock(controls=())
+        with mock.patch.object(manager.audio, "available", lambda: False), \
+                mock.patch.object(manager.buttons.ButtonMapper, "for_node", return_value=mapper):
+            session = self.session(HeadsetDriver)
+        self.assertIs(session.buttons, mapper)
+        session.stop()
+        mapper.close.assert_called_once()  # close(), not stop(): it also ends the worker thread and pipe
+        mapper.stop.assert_not_called()
+
+
 class MouseButtonMapperTests(unittest.TestCase):
     """The button mapper is opt-in per driver (host_buttons): the D-series mice, no other mouse."""
 
